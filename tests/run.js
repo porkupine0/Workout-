@@ -213,6 +213,20 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(!same.bwDB, 'no dumbbells: no dumbbell moves', JSON.stringify(same.bwMiss));
   ok(same.timed && same.timed[0] === 1200 && same.timed[1] === 1800, 'a cardio stand-in keeps the duration', JSON.stringify(same.timed));
   ok(same.dupFree, 'no exercise twice in a hotel workout', '');
+  // an unfinished week stays open through the first home week back; a finished one doesn't
+  const rw = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, D = 864e5, real = Date.now, DB = F('Dumbbell Bench Press');
+    const B = weekOf(real()), A = B - 7*D, ses = (id, end, extra) => ({ id, dayId:'d1', dayName:'A', start:end - 3600e3, end, items:[{ ex:DB, sets:[{ w:'60', r:'10', done:true }] }], ...(extra || {}) });
+    state.days = ['d1','d2','d3'].map(id => ({ id, name:id, items:[{ ex:DB, sets:3, lo:8, hi:12 }] })); state.block = { id:'b', n:1, start:A - 14*D, weeks:6, intro:false, scheme:0 };
+    const at = (t, f) => { Date.now = () => t; try { return f(); } finally { Date.now = real; } };
+    const run = doneBefore => { const pre = [ses('w1', A - 13*D + 9*3600e3), ses('w2', A - 6*D + 9*3600e3)].concat([0,1,2].slice(0, doneBefore).map(k => ses('a'+k, A + k*D/2 + 9*3600e3)));
+      const tr = { id:'t', from:dkey(A + 2*D), to:dkey(A + 6*D), kit:{ ...KIT_DEF }, plan:[] }; state.trips = [tr]; state.sessions = pre.slice();
+      const panel = at(A + 4*D, () => tripPickUp(tr)), mon = B + 10*3600e3;
+      const before = at(mon, () => { const I = blockInfo(); return [I.week, I.done]; });
+      state.sessions.push(ses('back', mon - 3600e3)); const after = at(mon, () => { const I = blockInfo(); return [I.week, I.done]; });
+      state.trips = []; const noTrip = at(mon, () => blockInfo().week); return { panel, before, after, noTrip }; };
+    const o = { one:run(1), three:run(3) }; state.sessions = []; state.days = []; return o; });
+  ok(rw.one.before[0] === 3 && rw.one.after[0] === 3 && rw.one.after[1] === 2 && rw.one.panel === 3 && rw.one.noTrip === 4, '1 of 3 done: Monday back continues that week', JSON.stringify(rw.one));
+  ok(rw.three.before[0] === 4 && rw.three.after[0] === 4 && rw.three.panel === 4, '3 of 3 done: Monday back is the next week', JSON.stringify(rw.three));
   const trb = await p.evaluate(async () => { state.trips = [{ id:'z', from:'2026-12-01', to:'2026-12-07', kit:{ ...KIT_DEF }, plan:[{ date:'2026-12-02', dayId:'d1', name:'A', items:[], miss:[] }] }];
     const raw = JSON.stringify(state); state.trips = []; await restoreFrom(raw, 'train'); const n = (state.trips || []).length, k = state.trips[0] && state.trips[0].kit.db; state.trips = []; return { n, k }; });
   ok(trb.n === 1 && trb.k === 35, 'a backup keeps the trip', JSON.stringify(trb));

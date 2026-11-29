@@ -961,8 +961,6 @@ const trips = () => state.trips || [];
 const tripEndT = tr => { const e = addDays(dayOf(tr.to), 1); return tr.ended ? Math.min(tr.ended, e) : e; };   // exclusive
 const tripOn = (t = Date.now()) => trips().find(tr => t >= dayOf(tr.from) && t < tripEndT(tr)) || null;
 const tripAhead = () => trips().filter(tr => !tr.ended && tripEndT(tr) > Date.now()).sort((a, b) => dayOf(a.from) - dayOf(b.from))[0] || null;
-// the calendar weeks one trip touches count as a single block week, so leaving on a Wednesday and coming back the next
-// Tuesday continues the week you were in instead of using up two
 // Program days a trip replaced, between two times: they don't count as missed in "% of planned"
 const tripMissed = (a, b) => trips().reduce((t, tr) => t + tr.plan.filter(q => dayOf(q.date) >= a && dayOf(q.date) < b && dayOf(q.date) < tripEndT(tr)).length, 0);
 const CARDIO_KIT = { treadmill:["Treadmill", /Treadmill/], bike:["Bike", /Stationary Bike|Recumbent Bike|Bike Intervals|Spin/], elliptical:["Elliptical", /Elliptical|Arc Trainer/], rower:["Rower", /Rowing Machine|Row Intervals/], stairs:["Stairs", /Stair/] };
@@ -1051,13 +1049,31 @@ function hotelFit(a, day, tr){
     it.awayWhy = notes.join(" "); });
 }
 function tripDayObj(tr, q){ return { id:"trip:" + tr.id + ":" + q.date, name:`Hotel · ${q.name}`, items:q.items.map(it => ({ ...it })), away:{ trip:tr.id, date:q.date, forDay:q.dayId } }; }
-function weekKey(t){ const w = weekOf(t); for (const tr of trips()){ const a = weekOf(dayOf(tr.from)), b = weekOf(tripEndT(tr) - 1); if (b > a && w >= a && w <= b) return a; } return w; }
+// Block weeks around a trip. The calendar weeks a trip touches count as one block week. And a week you left unfinished
+// (some but not all of its workouts done) stays open through your first home week back, so you finish it then: leave on
+// a Wednesday after one of three workouts, get back on the weekend, and Monday continues that week.
+function tripWeeks(){
+  const per = Math.max(1, state.days.length), home = state.sessions.filter(x => !x.away);
+  return trips().filter(tr => dayOf(tr.from) <= Date.now()).map(tr => {
+    const a = weekOf(dayOf(tr.from)), end = tripEndT(tr), b = Math.max(a, weekOf(end - 1)), pre = home.filter(x => x.end < end && weekOf(x.end) >= a && weekOf(x.end) <= b).length;
+    let r = null; if (pre > 0 && pre < per){ const nx = home.find(x => x.end >= end); r = nx ? weekOf(nx.end) : Date.now() >= end ? weekOf(Date.now()) : null; if (r != null && r <= b) r = null; }
+    return { a, b, r, pre, per };
+  });
+}
+function weekKey(t, M = tripWeeks()){ const w = weekOf(t); for (const m of M){ if ((w >= m.a && w <= m.b) || w === m.r) return m.a; } return w; }
+// the block week you'll pick up when you're back from a trip: the unfinished week you left, or the next one
+function tripPickUp(tr){
+  const b = state.block, S = blockSessions(b), M = tripWeeks(), a = weekOf(dayOf(tr.from)), per = Math.max(1, state.days.length);
+  const before = new Set(S.filter(x => x.end < dayOf(tr.from) && weekKey(x.end, M) < a).map(x => weekKey(x.end, M))).size;
+  const pre = S.filter(x => x.end < tripEndT(tr) && weekKey(x.end, M) === a).length;
+  return Math.min(b.weeks, before + 1 + (pre >= per ? 1 : 0));
+}
 // A week counts once you've trained in it. The block is done after that many weeks, or as soon as you finish
 // every day of its last week.
 function blockInfo(){
   const b = state.block, S = blockSessions(b), per = Math.max(1, state.days.length);
-  const now = weekKey(Date.now()), wks = [...new Set(S.map(s => weekKey(s.end)))];
-  const thisWeek = S.filter(s => weekKey(s.end) === now).length;
+  const M = tripWeeks(), now = weekKey(Date.now(), M), wks = [...new Set(S.map(s => weekKey(s.end, M)))];
+  const thisWeek = S.filter(s => weekKey(s.end, M) === now).length;
   const done = wks.filter(w => w < now).length + (thisWeek >= per ? 1 : 0);
   const week = Math.max(1, wks.includes(now) ? wks.length : wks.length + 1);
   return { b, S, per, done, week, intro:!!b.intro && week === 1, due:state.days.length > 0 && done >= b.weeks };
@@ -1157,7 +1173,7 @@ function analyzeBlock(b){
     const Lg = L.filter(x => !x.bad), stuck = Lg.length >= 4 && !Lg.slice(-3).some(x => x.improved);
     return { ...r, n, ch, stuck, trend:trendOf(ch), from:L[0].best, to:L[n-1].best };
   });
-  const weeks = Math.max(1, new Set(S.map(s => weekKey(s.end))).size), mus = {};
+  const TW = tripWeeks(), weeks = Math.max(1, new Set(S.map(s => weekKey(s.end, TW))).size), mus = {};
   list.forEach(r => { if (!LIFT_MUSCLES.includes(r.m)) return; const M = mus[r.m] || (mus[r.m] = { m:r.m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets; M.direct += r.sets; if (r.ch != null){ M.cw += r.ch * r.sets; M.w += r.sets; } });
   list.forEach(r => Object.entries(creditOf(exById(r.id))).forEach(([m, w]) => { if (m === r.m || w >= 1) return; const M = mus[m] || (mus[m] = { m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets * w; }));
   Object.values(mus).forEach(M => { M.ch = M.w ? M.cw / M.w : null; M.trend = trendOf(M.ch); M.perWeek = M.sets / weeks; });
@@ -2252,7 +2268,7 @@ function tripCard(){
         <p class="hint">${q.items.map(it => `${esc(exById(it.ex).n)} · ${it.sets} × ${exById(it.ex).t === "time" ? `${fmtTime(it.lo)}–${fmtTime(it.hi)}` : `${it.lo}–${it.hi}`}${it.why ? ` <i>(${esc(it.why)})</i>` : ""}`).join("<br>")}</p>
         ${done ? "" : `<div class="btnrow"><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="-1" id="tripEarly-${i}" ${q.date <= tr.from ? "disabled" : ""}>◀ Day earlier</button><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="1" id="tripLate-${i}" ${q.date >= tr.to ? "disabled" : ""}>Day later ▶</button><button class="small ghost" data-act="tripSkip" data-i="${i}" id="tripSkip-${i}">${q.off ? "Put it back" : "Skip this one"}</button></div>`}</details></div>`; }).join("");
   return `<div class="panel" style="gap:8px" id="tripPanel"><b>✈️ ${on ? `Traveling until ${esc(fmtDate(dayOf(tr.to)))}` : `Trip: ${esc(fmtDate(dayOf(tr.from)))} – ${esc(fmtDate(dayOf(tr.to)))}`}</b>
-    <span class="hint">${on ? "Your plan is paused." : "Your plan pauses for these dates."} When you're back you pick up block ${I.b.n}, week ${Math.min(I.week, I.b.weeks)}${nx ? `, starting with ${esc(nx.name)}` : ""}. Hotel workouts keep the muscles working without changing your home targets.</span>
+    <span class="hint">${on ? "Your plan is paused." : "Your plan pauses for these dates."} When you're back you pick up block ${I.b.n}, week ${tripPickUp(tr)}${nx ? `, starting with ${esc(nx.name)}` : ""}. Hotel workouts keep the muscles working without changing your home targets.</span>
     ${rows || `<p class="hint">No training days fall on these dates.</p>`}
     <div class="btnrow"><button class="small ghost" data-act="tripEdit" id="tripEdit">Change trip</button><button class="small ghost danger" data-act="tripEnd" id="tripEnd">${confirmKey === "tripend" ? "Tap again to confirm" : on ? "I'm back early" : "Cancel trip"}</button></div></div>`;
 }
@@ -2448,7 +2464,7 @@ function calBox(it, ex, xi){
 }
 const calTarget = it => { const r = it.target && it.target.reps ? num(it.target.reps[it.sets.length - 1]) : 0; return r || it.hi || 12; };
 function targetLine(it, ex){
-  const t = it.target, n = it.targetSets || t.reps.length, reps = t.reps.slice(0, n);
+  const t = it.target, n = it.targetSets || t.reps.length, reps = t.reps.slice(0, n).some(r => r !== "" && r != null) ? t.reps.slice(0, n) : [`${it.lo || 8}–${it.hi || 12}`];   // no rep target: show the range
   const what = t.kind === "new" ? "find your weight" : ex.t === "time" ? `${reps.join(", ")}${t.w ? ` with ${t.w} ${U()}` : ""}` : t.w !== "" ? `${t.w} ${U()} × ${reps.join(", ")}` : `${reps.join(", ")} reps`;
   return `<div class="tgt ${t.kind}"><b>🎯 Today: ${esc(what)}</b>${t.why ? `<span>${esc(t.why)}</span>` : ""}</div>`;
 }
@@ -4286,9 +4302,9 @@ function reachPanel(){
 }
 // finish: typo check first, then the too-heavy check, then save
 function tryFinish(skipTypos){
-  if (!skipTypos){ const iss = finishIssues(state.active); if (iss.length){ fcheck = iss; render(); const el = document.getElementById("fcheck"); if (el) el.scrollIntoView({ block:"center", behavior:"smooth" }); return; } }
+  if (!skipTypos && !state.active.away){ const iss = finishIssues(state.active); if (iss.length){ fcheck = iss; render(); const el = document.getElementById("fcheck"); if (el) el.scrollIntoView({ block:"center", behavior:"smooth" }); return; } }
   fcheck = null;
-  if (!oreach){ const ov = overreach(state.active); if (ov.length){ oreach = ov; render(); const el = document.getElementById("oreach"); if (el) el.scrollIntoView({ block:"center", behavior:"smooth" }); return; } }
+  if (!oreach && !state.active.away){ const ov = overreach(state.active); if (ov.length){ oreach = ov; render(); const el = document.getElementById("oreach"); if (el) el.scrollIntoView({ block:"center", behavior:"smooth" }); return; } }
   if (oreach) oreach.forEach(o => { const it = state.active.items[o.x]; if (!it) return;
     const cw = num(o.cw), cr = parseReps(o.cr);
     it.back = o.pick === "back" ? { w:o.back, reps:o.reps } : o.pick === "mid" && o.mid ? { w:o.mid.w, reps:o.mid.reps, why:"middle" }
