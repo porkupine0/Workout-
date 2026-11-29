@@ -747,7 +747,7 @@ function migrate(){
   if (!state.bar) state.bar = state.units === "kg" ? 20 : 45;
   if (!state.cardio || typeof state.cardio !== "object") state.cardio = { log:[] };
   if (!Array.isArray(state.cardio.log)) state.cardio.log = [];
-  if (!Array.isArray(state.trips)) state.trips = []; state.trips = state.trips.filter(tr => tr && typeof tr === "object" && /^\d{4}-\d{2}-\d{2}$/.test(tr.from) && /^\d{4}-\d{2}-\d{2}$/.test(tr.to)).map(tr => ({ ...tr, kit:{ ...KIT_DEF, ...(tr.kit || {}) }, plan:Array.isArray(tr.plan) ? tr.plan.filter(q => q && q.date && Array.isArray(q.items)) : [] }));
+  if (!Array.isArray(state.trips)) state.trips = []; state.trips = state.trips.filter(tr => tr && typeof tr === "object" && /^\d{4}-\d{2}-\d{2}$/.test(tr.from) && /^\d{4}-\d{2}-\d{2}$/.test(tr.to)).map(tr => ({ ...tr, kit:{ ...KIT_DEF, ...(tr.kit || {}) }, plan:Array.isArray(tr.plan) ? tr.plan.filter(q => q && q.date && Array.isArray(q.items)).map(q => ({ ...q, name:q.name || "Workout", miss:Array.isArray(q.miss) ? q.miss : [] })) : [] }));
   if (state.goals.cardio == null) state.goals.cardio = 150;
   { const g = state.goals; if (g.minutes === 75) g.minutes = 70; if (g.minutes === 90) g.minutes = 85; if (!MIN_OPTS[g.minutes]) g.minutes = 60;
     if (!g.split) g.split = "keep"; if (!g.ssPref) g.ssPref = "time"; if (!Array.isArray(g.looks)) g.looks = [];
@@ -964,7 +964,7 @@ const tripAhead = () => trips().filter(tr => !tr.ended && tripEndT(tr) > Date.no
 // the calendar weeks one trip touches count as a single block week, so leaving on a Wednesday and coming back the next
 // Tuesday continues the week you were in instead of using up two
 // Program days a trip replaced, between two times: they don't count as missed in "% of planned"
-const tripMissed = (a, b) => trips().reduce((t, tr) => t + tr.plan.filter(q => !q.off && dayOf(q.date) >= a && dayOf(q.date) < b && dayOf(q.date) < tripEndT(tr)).length, 0);
+const tripMissed = (a, b) => trips().reduce((t, tr) => t + tr.plan.filter(q => dayOf(q.date) >= a && dayOf(q.date) < b && dayOf(q.date) < tripEndT(tr)).length, 0);
 const CARDIO_KIT = { treadmill:["Treadmill", /Treadmill/], bike:["Bike", /Stationary Bike|Recumbent Bike|Bike Intervals|Spin/], elliptical:["Elliptical", /Elliptical|Arc Trainer/], rower:["Rower", /Rowing Machine|Row Intervals/], stairs:["Stairs", /Stair/] };
 const CARDIO_ANY = /^(Outdoor Run|Walking|Hiking|Jumping Jacks|High Knees|Shadow Boxing|Burpee|Mountain Climber|Zone 2 Cardio|HIIT Intervals|Trail Run)$/;
 // bodyweight moves that still need something a hotel gym rarely has (rings, a low bar, a foot anchor, a box)
@@ -974,7 +974,7 @@ const NEEDS_ADJ = /Incline|Decline|Chest-Supported|Spider|Seal Row/;
 function kitOK(x, kit){
   if (!x) return false;
   if (x.m === "Cardio") return CARDIO_ANY.test(x.n) || (kit.cardio || []).some(k => CARDIO_KIT[k] && CARDIO_KIT[k][1].test(x.n));
-  const eq = ["DB","BW"].concat(kit.cable ? ["CA"] : []); if (!eq.includes(x.e)) return false;
+  const eq = ["BW"].concat(num(kit.db) > 0 ? ["DB"] : [], kit.cable ? ["CA"] : []); if (!eq.includes(x.e)) return false;
   if (labelOf(x).gear.some(g => !(g === "cable" && kit.cable) && !(g === "pullbar" && kit.bar))) return false;
   if (x.e === "BW" && NOKIT_BW.test(x.n)) return false;
   if ((!kit.bench && (NEEDS_BENCH.test(x.n) || /Bench Dip/.test(x.n))) || (!kit.adj && NEEDS_ADJ.test(x.n))) return false;
@@ -1000,15 +1000,16 @@ function kitSwap(cur, kit, used, preferUni){
 // Effort stays high and volume drops: strength and size hold for weeks on about a third of the sets as long as
 // the sets stay hard (Spiering 2021), and light loads build size when taken close to failure (Schoenfeld 2017).
 function hotelItems(day, kit){
-  const used = new Set(), out = [], miss = [];
+  const used = new Set(day.items.map(t => exById(t.ex)).filter(x => x && kitOK(x, kit)).map(x => x.id)), out = [], miss = [];   // kept exercises first, so a stand-in never repeats one
   day.items.forEach(tpl => { const cur = exById(tpl.ex); if (!cur) return;
     let x = kitOK(cur, kit) ? cur : null, why = "";
     // too heavy for the hotel's dumbbells: a one-side-at-a-time version makes the same weight harder
     if (x && cur.e === "DB" && topW(cur.id) > kit.db * 1.15 && !labelOf(cur).uni){ const u = kitSwap(cur, kit, used, true); if (u && labelOf(u).uni && patternOf(u) === patternOf(cur)){ x = u; why = `one side at a time, so ${fmtW(kit.db)} dumbbells are still hard`; } }
     if (!x){ x = kitSwap(cur, kit, used, klass(cur) === "heavy" && cur.e !== "DB"); if (x) why = `stands in for ${cur.n}`; }
-    if (!x){ miss.push(cur.m === "Cardio" ? cur.n : cur.m); return; }
+    if (!x){ miss.push(cur.m === "Cardio" ? cur.n : cur.m); if (!tpl.ss && out.length && out[out.length-1].ss) out[out.length-1].ss = false; return; }   // its partner loses the link
     used.add(x.id); const D = DEFAULTS[klass(x)] || DEFAULTS.comp, same = x.id === cur.id;
-    out.push({ ex:x.id, sets:cur.m === "Cardio" ? (tpl.sets || 1) : Math.min(tpl.sets || 3, 2), lo:same ? (tpl.lo || D.lo) : D.lo, hi:same ? (tpl.hi || D.hi) : D.hi, rest:same ? (tpl.rest || restFor(x)) : restFor(x), ss:!!tpl.ss, ...(why ? { why } : {}), from:cur.id });
+    const keepR = same || x.t === "time";   // a timed stand-in keeps the missed item's duration
+    out.push({ ex:x.id, sets:cur.m === "Cardio" ? (tpl.sets || 1) : Math.min(tpl.sets || 3, 2), lo:keepR ? (tpl.lo || D.lo) : D.lo, hi:keepR ? (tpl.hi || D.hi) : D.hi, rest:same ? (tpl.rest || restFor(x)) : restFor(x), ss:!!tpl.ss, ...(why ? { why } : {}), from:cur.id });
   });
   if (out.length) out[out.length - 1].ss = false;
   return { items:out, miss:[...new Set(miss)] };
@@ -1017,7 +1018,7 @@ function hotelItems(day, kit){
 // train (learned from your recent workouts, like the calendar reminders). Each day can be moved, skipped or swapped.
 function tripPlan(tr){
   if (!state.days.length) return [];
-  const wd = calDefaults().days, out = []; let i = Math.max(0, upNextIdx());
+  const wd = calNow().days, out = []; let i = Math.max(0, upNextIdx());
   for (let t = dayOf(tr.from); t <= dayOf(tr.to); t = addDays(t, 1)){
     if (!wd.includes(new Date(t).getDay())) continue;
     const d = state.days[i], h = hotelItems(d, tr.kit); out.push({ date:dkey(t), dayId:d.id, name:d.name, items:h.items, miss:h.miss }); i = (i + 1) % state.days.length; }
@@ -1035,7 +1036,7 @@ function tripFresh(tr){
   const last = state.sessions.filter(x => !x.away).slice(-1)[0]; if (!last || last.end <= tr.made) return;
   const nt = tripMake(tr.from, tr.to, tr.kit, tr); Object.assign(tr, { plan:nt.plan, made:nt.made }); save();
 }
-function tripMark(sess){ const tr = trips().find(t => t.id === sess.away.trip); if (!tr) return; const q = tr.plan.find(p => p.date === sess.away.date && !p.sid); if (q) q.sid = sess.id; }
+function tripMark(sess){ const a = sess.away, tr = trips().find(t => t.id === a.trip); if (!tr || !a.forDay) return; const q = tr.plan.find(p => p.date === a.date && p.dayId === a.forDay && !p.sid); if (q) q.sid = sess.id; }
 // targets for a hotel day: weights above the heaviest dumbbells are capped, and the reps go up to make up for it
 function hotelFit(a, day, tr){
   const cap = tr && tr.kit ? num(tr.kit.db) : 0;
@@ -1044,8 +1045,9 @@ function hotelFit(a, day, tr){
     if (x.e === "DB" && cap && num(it.target.w) > cap){
       it.lo = Math.max(it.lo || 8, 12); it.hi = 30; it.target = { ...it.target, w:cap, reps:it.target.reps.map(() => ""), kind:"same" };
       it.sets.forEach(q => { q.w = String(cap); q.r = ""; });
-      notes.push(`${fmtW(cap)} is the heaviest here, so go for 12–30 reps and stop 1–2 short of failure. Light weights build muscle when the sets end close to failure.`); }
-    else if (x.m !== "Cardio") notes.push("2 hard sets, 1–2 reps short of failure: hard sets are what hold your strength and size on a short trip.");
+      it.target.why = `Hotel: ${fmtW(cap)} is the heaviest here. Do 12–30 reps and stop 1–2 short of failure.`;
+      notes.push(`Light weights keep building muscle when the sets end close to failure. Strength on your heavy lifts may dip a little and comes back within a session or two.`); }
+    else if (x.m !== "Cardio") notes.push("2 hard sets, 1–2 reps short of failure: keeping the sets hard is what holds your strength and size on a short trip, even with fewer of them.");
     it.awayWhy = notes.join(" "); });
 }
 function tripDayObj(tr, q){ return { id:"trip:" + tr.id + ":" + q.date, name:`Hotel · ${q.name}`, items:q.items.map(it => ({ ...it })), away:{ trip:tr.id, date:q.date, forDay:q.dayId } }; }
@@ -1117,14 +1119,15 @@ const trendOf = c => c == null ? "new" : c >= .05 ? "up" : c >= .015 ? "steady" 
 // top set with more good sets behind it counts as progress, so it doesn't read as a stall.
 let expoCache = { key:"", m:new Map() };
 function exposures(exId){
-  const ss = state.sessions, key = `${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`;
+  const ss = state.sessions, key = `${state.active && state.active.away ? "away" : ""}:${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`;
   if (expoCache.key !== key) expoCache = { key, m:new Map() };
   if (!expoCache.m.has(exId)) expoCache.m.set(exId, exposuresRaw(exId));
   return expoCache.m.get(exId);
 }
 function exposuresRaw(exId){
   const ex = exById(exId), out = [], prior = []; let bestScore = 0, bestDay = 0;
-  state.sessions.forEach(s => { const it = s.items.find(x => x.ex === exId); if (!it) return; const work = it.sets.filter(x => x.done && x.tag !== "W"); if (!work.length) return;
+  const awayOK = !!(state.active && state.active.away);   // hotel workouts only count inside another hotel workout
+  state.sessions.forEach(s => { if (s.away && !awayOK) return; const it = s.items.find(x => x.ex === exId); if (!it) return; const work = it.sets.filter(x => x.done && x.tag !== "W"); if (!work.length) return;
     // a build-week 4th set doesn't count as "more total work" for progress, so it can't hide a stall
     const score = perfScore(work, ex), day = dayScore(ex, it.extra && work.length > 3 ? work.slice(0, -1) : work);
     let improved = !prior.length || score > bestScore * 1.005 || (ex.t !== "time" && day > bestDay);
@@ -1154,7 +1157,7 @@ function analyzeBlock(b){
     const Lg = L.filter(x => !x.bad), stuck = Lg.length >= 4 && !Lg.slice(-3).some(x => x.improved);
     return { ...r, n, ch, stuck, trend:trendOf(ch), from:L[0].best, to:L[n-1].best };
   });
-  const weeks = Math.max(1, new Set(S.map(s => weekOf(s.end))).size), mus = {};
+  const weeks = Math.max(1, new Set(S.map(s => weekKey(s.end))).size), mus = {};
   list.forEach(r => { if (!LIFT_MUSCLES.includes(r.m)) return; const M = mus[r.m] || (mus[r.m] = { m:r.m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets; M.direct += r.sets; if (r.ch != null){ M.cw += r.ch * r.sets; M.w += r.sets; } });
   list.forEach(r => Object.entries(creditOf(exById(r.id))).forEach(([m, w]) => { if (m === r.m || w >= 1) return; const M = mus[m] || (mus[m] = { m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets * w; }));
   Object.values(mus).forEach(M => { M.ch = M.w ? M.cw / M.w : null; M.trend = trendOf(M.ch); M.perWeek = M.sets / weeks; });
@@ -2246,7 +2249,7 @@ function tripCard(){
     return `<div class="pitem" style="gap:4px;display:grid"><div class="row" style="gap:6px"><span class="grow"><b>${esc(fmtDate(dayOf(q.date)))}</b>${q.date === today ? " · today" : ""} · for ${esc(q.name)}${done ? " · ✓ done" : q.off ? " · skipped" : ""}</span>
       ${!done && !q.off && on ? `<button class="small go" data-act="tripStart" data-i="${i}" id="tripStart-${i}">Start</button>` : ""}</div>
       <details><summary class="hint" style="cursor:pointer">${plural(q.items.length, "exercise")}${q.miss.length ? ` · nothing here for ${esc(q.miss.join(", "))}` : ""}</summary>
-        <p class="hint">${q.items.map(it => `${esc(exById(it.ex).n)} · ${it.sets} × ${it.lo}–${it.hi}${it.why ? ` <i>(${esc(it.why)})</i>` : ""}`).join("<br>")}</p>
+        <p class="hint">${q.items.map(it => `${esc(exById(it.ex).n)} · ${it.sets} × ${exById(it.ex).t === "time" ? `${fmtTime(it.lo)}–${fmtTime(it.hi)}` : `${it.lo}–${it.hi}`}${it.why ? ` <i>(${esc(it.why)})</i>` : ""}`).join("<br>")}</p>
         ${done ? "" : `<div class="btnrow"><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="-1" id="tripEarly-${i}" ${q.date <= tr.from ? "disabled" : ""}>◀ Day earlier</button><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="1" id="tripLate-${i}" ${q.date >= tr.to ? "disabled" : ""}>Day later ▶</button><button class="small ghost" data-act="tripSkip" data-i="${i}" id="tripSkip-${i}">${q.off ? "Put it back" : "Skip this one"}</button></div>`}</details></div>`; }).join("");
   return `<div class="panel" style="gap:8px" id="tripPanel"><b>✈️ ${on ? `Traveling until ${esc(fmtDate(dayOf(tr.to)))}` : `Trip: ${esc(fmtDate(dayOf(tr.from)))} – ${esc(fmtDate(dayOf(tr.to)))}`}</b>
     <span class="hint">${on ? "Your plan is paused." : "Your plan pauses for these dates."} When you're back you pick up block ${I.b.n}, week ${Math.min(I.week, I.b.weeks)}${nx ? `, starting with ${esc(nx.name)}` : ""}. Hotel workouts keep the muscles working without changing your home targets.</span>
@@ -2459,7 +2462,7 @@ const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Gre
 function fbMuscles(sess){ return [...new Set(sess.items.filter(it => it.sets.some(q => q.done && q.tag !== "W")).map(it => exById(it.ex).m).filter(m => LIFT_MUSCLES.includes(m) && m !== "Core"))]; }
 function fbPanel(s){
   const ms = fbMuscles(s), xs = s.items.filter(it => it.sets.some(q => q.done && q.tag !== "W") && LIFT_MUSCLES.includes(exById(it.ex).m)), fb = s.fb || {};
-  if (!ms.length) return "";
+  if (!ms.length || s.away) return "";   // hotel workouts don't tune the home plan, so they don't ask
   const ch = (act, key, i, v, l, on) => `<button class="chip" data-act="${act}" data-k="${esc(key)}" data-v="${v}" id="${act}-${i}-${v}" aria-pressed="${on}">${l}</button>`;
   return `<details class="fbpanel" id="fbPanel" ${s.fbOpen === false ? "" : "open"}><summary style="cursor:pointer;font-weight:800">Quick feedback <span style="font-weight:600;opacity:.75">(optional, ~10 seconds)</span></summary>
     <p style="font-size:0.765rem;opacity:.85;margin:6px 0">It tunes sets per muscle and picks better exercises over time.</p>
@@ -4337,7 +4340,7 @@ document.addEventListener("click", e => {
     case "tripStart": { const tr = tripOn(), q = tr && tr.plan[+b.dataset.i]; if (!q || state.active) break; startSession(tripDayObj(tr, q)); state.tab = "train"; save(); render(); scrollTo(0, 0); break; }
     case "tripSkip": { const tr = tripOn() || tripAhead(), q = tr && tr.plan[+b.dataset.i]; if (!q) break; q.off = !q.off; tr.edited = true; save(); render(); break; }
     case "tripShift": { const tr = tripOn() || tripAhead(), q = tr && tr.plan[+b.dataset.i]; if (!q) break; const nd = dkey(addDays(dayOf(q.date), +b.dataset.v));
-      if (nd < tr.from || nd > tr.to) break; q.date = nd; tr.plan.sort((a, c) => a.date < c.date ? -1 : 1); tr.edited = true; save(); render(); break; }
+      if (nd < tr.from || nd > tr.to) break; if (tr.plan.some(o => o !== q && o.date === nd)){ showToast("There's already a workout that day."); break; } q.date = nd; tr.plan.sort((a, c) => a.date < c.date ? -1 : 1); tr.edited = true; save(); render(); break; }
     case "tripEnd": confirmThen("tripend", () => { const tr = tripOn() || tripAhead(); if (!tr) return;
       if (tripOn() === tr) tr.ended = Date.now(); else state.trips = state.trips.filter(t => t !== tr);
       save(); render(); showToast("Trip ended. Your plan picks up where you left it."); }); break;

@@ -187,6 +187,32 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(trv.cable, 'a cable stack brings cable moves back', '');
   ok(trv.cap.w === '35' && trv.cap.hi === 30 && trv.cap.n === 2 && trv.cap.away, 'dumbbells capped at the heaviest, reps go up, 2 hard sets', JSON.stringify(trv.cap));
   ok(trv.marked && trv.savedAway, 'finishing a hotel day ticks it off and saves it as away', JSON.stringify(trv));
+  // home targets are identical with or without hotel sessions, whatever happened at the hotel
+  const same = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, D = 864e5, S = (w, r) => ({ w:String(w), r:String(r), done:true, rir:2 });
+    const DB = F('Dumbbell Bench Press'); state.light = null; state.active = null; state.trips = [];
+    const ses = (id, end, w, reps, extra, itx) => ({ id, dayId:'d1', start:end-3600e3, end, items:[{ ex:DB, sets:reps.map(r => S(w, r)), ...(itx || {}) }], ...(extra || {}) });
+    const away = { dayId:'trip:x:d', away:{ trip:'x', date:'2026-01-01' } };
+    const T = () => { expoCache.key = Math.random(); return JSON.stringify(targetFor({ ex:DB, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] })); };
+    const cases = {
+      cap20: [[ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])], [ses('h', Date.now()-W, 35, [25,22], away)]],
+      twoDays: [[ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])], [ses('h1', Date.now()-10*D, 35, [20,18], away), ses('h2', Date.now()-5*D, 35, [22,19], away)]],
+      stalled: [[0,1,2,3].map(k => ses('s'+k, Date.now()-(6-k)*W, 60, [10,9,8])), [ses('h', Date.now()-W, 35, [30,25], away)]],
+      stepBack: [[ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])], [ses('h', Date.now()-W, 35, [6,5,5], away, { back:{ w:30, reps:[10,10,10], why:'yours' }, pain:true })]],
+    };
+    const out = {}; Object.entries(cases).forEach(([k, [home, hotel]]) => { state.sessions = home; const a = T(); state.sessions = home.concat(hotel).sort((x, y) => x.end - y.end); const b = T(); out[k] = a === b ? 'same' : a + ' vs ' + b; });
+    // a blank workout on a trip doesn't tick off the hotel day; no dumbbells means no dumbbell moves
+    const tr = { id:'tm', from:'2026-12-01', to:'2026-12-03', kit:{ ...KIT_DEF }, plan:[{ date:'2026-12-01', dayId:'d1', name:'A', items:[], miss:[] }] }; state.trips = [tr];
+    tripMark({ id:'blank', away:{ trip:'tm', date:'2026-12-01' } }); out.blankTicks = !!tr.plan[0].sid;
+    const day = { items:['Barbell Bench Press','Lat Pulldown','Barbell Curl','Back Squat','Stationary Bike'].map(n => ({ ex:F(n), sets:3, lo:8, hi:12, ...(n === 'Stationary Bike' ? { lo:1200, hi:1800 } : {}) })) };
+    const bw = hotelItems(day, { ...KIT_DEF, db:0, cable:false, cardio:['treadmill'] }); out.bwDB = bw.items.some(it => exById(it.ex).e === 'DB'); out.bwMiss = bw.miss;
+    const ti = hotelItems(day, { ...KIT_DEF, cardio:['treadmill'] }).items.find(it => exById(it.ex).m === 'Cardio'); out.timed = ti ? [ti.lo, ti.hi, exById(ti.ex).n] : null;
+    const dup = hotelItems({ items:['Dumbbell Bench Press','Barbell Bench Press','Machine Chest Press'].map(n => ({ ex:F(n), sets:3, lo:8, hi:12 })) }, { ...KIT_DEF }).items.map(it => it.ex); out.dupFree = new Set(dup).size === dup.length;
+    state.trips = []; state.sessions = []; return out; });
+  ok(Object.values({ a:same.cap20, b:same.twoDays, c:same.stalled, d:same.stepBack }).every(v => v === 'same'), 'home targets ignore hotel sessions entirely', JSON.stringify(same));
+  ok(!same.blankTicks, 'a blank workout on a trip does not tick off a hotel day', '');
+  ok(!same.bwDB, 'no dumbbells: no dumbbell moves', JSON.stringify(same.bwMiss));
+  ok(same.timed && same.timed[0] === 1200 && same.timed[1] === 1800, 'a cardio stand-in keeps the duration', JSON.stringify(same.timed));
+  ok(same.dupFree, 'no exercise twice in a hotel workout', '');
   const trb = await p.evaluate(async () => { state.trips = [{ id:'z', from:'2026-12-01', to:'2026-12-07', kit:{ ...KIT_DEF }, plan:[{ date:'2026-12-02', dayId:'d1', name:'A', items:[], miss:[] }] }];
     const raw = JSON.stringify(state); state.trips = []; await restoreFrom(raw, 'train'); const n = (state.trips || []).length, k = state.trips[0] && state.trips[0].kit.db; state.trips = []; return { n, k }; });
   ok(trb.n === 1 && trb.k === 35, 'a backup keeps the trip', JSON.stringify(trb));
