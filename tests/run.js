@@ -150,6 +150,46 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(!/4/.test(ssb.pain.split(',').slice(0, 2).join(',')), 'partner flagged pain: neither gets a 4th set', JSON.stringify(ssb));
   ok(ssb.trio === '4m,4,4m', 'a triset all follows', JSON.stringify(ssb));
   ok(ssb.weakOwn === false && ssb.weakMatch === true, 'a short matching 4th set does not end the partner build', JSON.stringify(ssb));
+  // travel: a trip pauses the plan and its hotel workouts don't steer anything at home
+  const trv = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, D = 864e5, S = (w, r) => ({ w:String(w), r:String(r), done:true, rir:2 });
+    const DB = F('Dumbbell Bench Press'), out = {}; state.light = null; state.trips = [];
+    const ses = (id, end, w, reps, extra) => ({ id, dayId:'d1', start:end-3600e3, end, items:[{ ex:DB, sets:reps.map(r => S(w, r)) }], ...(extra || {}) });
+    const tgt = () => { expoCache.key = Math.random(); const t = targetFor({ ex:DB, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }); return t.w; };
+    state.sessions = [ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])]; out.home = tgt();
+    state.sessions.push(ses('h', Date.now()-W, 35, [15,15,14], { dayId:'trip:x:2026-01-01', away:{ trip:'x', date:'2026-01-01' } })); out.afterHotel = tgt();
+    // up next doesn't move for a hotel day
+    state.days = [{ id:'d1', name:'A', items:[{ ex:DB, sets:3, lo:8, hi:12 }] }, { id:'d2', name:'B', items:[{ ex:DB, sets:3, lo:8, hi:12 }] }]; out.upNext = upNextIdx();
+    // a trip from a Wednesday to the next Tuesday keeps the block week
+    const B = weekOf(Date.now()), monA = B - 7*D + 9*3600e3; state.block = { id:'b', n:1, start:B - 21*D, weeks:6, intro:false, scheme:0 };
+    state.sessions = [ses('w1', B - 20*D, 60, [10]), ses('w2', B - 13*D, 60, [10]), ses('mA', monA, 60, [10])];
+    out.weekNoTrip = blockInfo().week;
+    state.trips = [{ id:'t', from:dkey(B - 5*D), to:dkey(B + D), kit:{ ...KIT_DEF }, plan:[], ...(Date.now() < B + 2*D ? { ended:Date.now() - 1000 } : {}) }];
+    out.weekTrip = blockInfo().week; out.weekA = (() => { const T = state.trips; state.trips = []; const real = Date.now; Date.now = () => monA + 3600e3; const w = blockInfo().week; Date.now = real; state.trips = T; return w; })();
+    // a hotel workout: same muscles, only the kit, nothing over the dumbbells
+    const kit = { ...KIT_DEF, db:35, cable:false, bench:true, adj:false, bar:false, cardio:['treadmill'] };
+    const day = { id:'d3', name:'Upper', items:['Barbell Bench Press','Incline Barbell Bench Press','Lat Pulldown','Seated Cable Row','Cable Lateral Raise','Rope Pushdown','Barbell Curl','Back Squat','Leg Extension','Stationary Bike'].map(n => lib().find(e => e.n === n)).filter(Boolean).map(x => ({ ex:x.id, sets:3, lo:8, hi:12 })) };
+    const h = hotelItems(day, kit); out.hotelN = h.items.length; out.dayN = day.items.length;
+    out.allKit = h.items.every(it => kitOK(exById(it.ex), kit)); out.names = h.items.map(it => exById(it.ex).n);
+    const mDay = new Set(day.items.map(it => exById(it.ex).m)), mHot = new Set(h.items.map(it => exById(it.ex).m)); out.covered = [...mDay].every(m => mHot.has(m) || h.miss.includes(m));
+    out.cable = hotelItems(day, { ...kit, cable:true }).items.some(it => exById(it.ex).e === 'CA');
+    // the dumbbell cap: a 60 lb press is capped at 35 with more reps
+    state.sessions = [ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])]; expoCache.key = Math.random();
+    const tr = { id:'t2', from:dkey(Date.now()), to:dkey(Date.now() + 3*D), kit:{ ...kit, db:35 }, plan:[] }; state.trips = [tr];
+    const q = { date:tr.from, dayId:'d1', name:'A', items:[{ ex:DB, sets:2, lo:8, hi:12, rest:120, ss:false, from:DB }], miss:[] };
+    tr.plan = [q]; startSession(tripDayObj(tr, q)); const it = state.active.items[0]; out.cap = { w:it.sets[0].w, hi:it.hi, n:it.sets.length, away:!!state.active.away };
+    state.active.items[0].sets.forEach(z => { z.r = '20'; z.done = true; }); tryFinish(true); out.marked = !!tr.plan[0].sid; out.savedAway = !!state.sessions.slice(-1)[0].away;
+    // backup round-trip keeps the trip
+    out.trips = state.trips.length; state.trips = []; state.sessions = []; state.days = []; state.block = { id:'b0', n:1, start:Date.now(), weeks:6, intro:false, scheme:0 }; state.active = null; summary = null; return out; });
+  ok(trv.home === 60 && trv.afterHotel === 60, 'a lighter hotel workout leaves the home target alone', JSON.stringify(trv));
+  ok(trv.upNext === 1, 'a hotel workout does not move up next', JSON.stringify(trv));
+  ok(trv.weekNoTrip === trv.weekA + 1 && trv.weekTrip === trv.weekA, 'a Wed-to-Tue trip keeps the same block week', JSON.stringify({ a:trv.weekA, no:trv.weekNoTrip, trip:trv.weekTrip }));
+  ok(trv.allKit && trv.covered && trv.hotelN === trv.dayN, 'hotel workout uses only the kit and covers the muscles', JSON.stringify(trv.names));
+  ok(trv.cable, 'a cable stack brings cable moves back', '');
+  ok(trv.cap.w === '35' && trv.cap.hi === 30 && trv.cap.n === 2 && trv.cap.away, 'dumbbells capped at the heaviest, reps go up, 2 hard sets', JSON.stringify(trv.cap));
+  ok(trv.marked && trv.savedAway, 'finishing a hotel day ticks it off and saves it as away', JSON.stringify(trv));
+  const trb = await p.evaluate(async () => { state.trips = [{ id:'z', from:'2026-12-01', to:'2026-12-07', kit:{ ...KIT_DEF }, plan:[{ date:'2026-12-02', dayId:'d1', name:'A', items:[], miss:[] }] }];
+    const raw = JSON.stringify(state); state.trips = []; await restoreFrom(raw, 'train'); const n = (state.trips || []).length, k = state.trips[0] && state.trips[0].kit.db; state.trips = []; return { n, k }; });
+  ok(trb.n === 1 && trb.k === 35, 'a backup keeps the trip', JSON.stringify(trb));
   // weight advice: stale logs are flagged, a typo doesn't flip the advice, a clearly fast cut is still called out
   const wa = await p.evaluate(() => { state.units = 'lb'; state.phase = 'cut'; const set = (f, from = 0) => { state.body.log = {}; for (let d = from; d < 28; d++) state.body.log[dkey(addDays(Date.now(), -d))] = { w:f(d) }; };
     const zig = d => (d % 2 ? .6 : -.6);
