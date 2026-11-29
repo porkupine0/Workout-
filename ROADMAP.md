@@ -72,3 +72,22 @@ These come from search-result summaries. The journal hosts were blocked when thi
   - A backup made before the change restores cleanly after it.
 - Check the layout at 390 px.
 - No new offline files are expected, so `sw.js` stays as it is.
+
+---
+
+## Travel pause and hotel workouts (built)
+
+**What it does:** a trip pauses the plan. Iron Log builds a hotel workout for each Program day you'd normally do on those dates, and you pick up the same block week and "Up next" day when you're back.
+
+- **Missed days:** the rotation continues from "Up next", one workout on each weekday you usually train (from `calDefaults`). Each day can be started early, moved a day, or skipped.
+- **Hotel workouts (`hotelItems`):** same muscles and order; the exercise stays if the kit allows it, otherwise the closest stand-in (`kitSwap`: same muscle and movement, a pull never becomes a hinge). Dumbbells heavier than the hotel's are capped, with 12–30 reps. 2 hard sets per exercise at 1–2 reps in reserve. Spiering 2021: strength and size hold for weeks on far fewer sets if the relative load is kept; capped dumbbells can't keep it, so heavy-lift strength may dip slightly and return quickly. Schoenfeld 2017: light loads build size when sets end near failure. (Both from search-result summaries; the full papers couldn't be opened here.) Cardio only where the missed day had it.
+- **Kit per trip:** heaviest dumbbells, cable stack (must be answered), flat and adjustable bench, pull-up bar, cardio machines. The global "my gym's equipment" setting isn't touched.
+- **Pause:** sessions are saved with `away`. Outside a hotel workout they're invisible to `exposuresRaw` and `lastPerf`, so home targets, stalls, bests and "last time" are exactly as if the trip never happened; they're also left out of `blockSessions`, muscle feedback, the fatigue check and "Up next", and the summary doesn't ask for feedback. The calendar weeks a trip touches count as one block week, and a week left unfinished (some but not all workouts done) stays open through the first home week back (`tripWeeks`, `weekKey`); the trip panel shows that week (`tripPickUp`). Missed Program days don't lower "% of planned". Starting a regular Program day on a trip counts as normal training.
+- **Data:** `state.trips` (optional, defaulted in `migrate()`), dates as day keys. A plan made early is rebuilt from "Up next" until you edit it or do a hotel day.
+
+**Known limits:**
+- Once a day in a planned-ahead trip is moved or skipped, the plan stops following "Up next" (rebuild it with "Change trip").
+- The return-week rule isn't tested for back-to-back trips.
+- Hotel days skip the feedback questions and the typo / too-heavy checks, so a mistyped hotel weight is saved as entered.
+
+**Possible follow-ups:** a ↓ for hotel days in the workout list; hotel workouts for a trip with no regular gym days set up.
