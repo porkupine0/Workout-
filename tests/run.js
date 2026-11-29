@@ -227,6 +227,13 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     const o = { one:run(1), three:run(3) }; state.sessions = []; state.days = []; return o; });
   ok(rw.one.before[0] === 3 && rw.one.after[0] === 3 && rw.one.after[1] === 2 && rw.one.panel === 3 && rw.one.noTrip === 4, '1 of 3 done: Monday back continues that week', JSON.stringify(rw.one));
   ok(rw.three.before[0] === 4 && rw.three.after[0] === 4 && rw.three.panel === 4, '3 of 3 done: Monday back is the next week', JSON.stringify(rw.three));
+  // usual set count; "find out on the day" builds without cables until you say there are some
+  const cab = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id;
+    const day = { id:'dc', name:'Pull', items:['Lat Pulldown','Cable Curl','Dumbbell Row'].map((n, i) => ({ ex:F(n), sets:i === 2 ? 4 : 3, lo:8, hi:12 })) };
+    const ask = hotelItems(day, { ...KIT_DEF, cable:'ask' }), yes = hotelItems(day, { ...KIT_DEF, cable:true });
+    return { sets:ask.items.map(it => it.sets), askCA:ask.items.some(it => exById(it.ex).e === 'CA'), yesCA:yes.items.some(it => exById(it.ex).e === 'CA') }; });
+  ok(cab.sets.join() === '3,3,4', 'hotel days keep your usual set count', JSON.stringify(cab));
+  ok(!cab.askCA && cab.yesCA, 'cables only once you say there are some', JSON.stringify(cab));
   const trb = await p.evaluate(async () => { state.trips = [{ id:'z', from:'2026-12-01', to:'2026-12-07', kit:{ ...KIT_DEF }, plan:[{ date:'2026-12-02', dayId:'d1', name:'A', items:[], miss:[] }] }];
     const raw = JSON.stringify(state); state.trips = []; await restoreFrom(raw, 'train'); const n = (state.trips || []).length, k = state.trips[0] && state.trips[0].kit.db; state.trips = []; return { n, k }; });
   ok(trb.n === 1 && trb.k === 35, 'a backup keeps the trip', JSON.stringify(trb));

@@ -705,7 +705,7 @@ const TREND = { up:"Climbing", steady:"Inching up", flat:"Stalled", down:"Slippi
 // ---------- state ----------
 // what a hotel gym usually has; you set the real kit for each trip (heaviest dumbbells are in your units)
 const KIT_DEF = { db:35, cable:false, bench:true, adj:false, bar:false, cardio:["treadmill","bike","elliptical"] };
-let tripDraft = null, tripView = null;   // the trip form while you fill it in, and the trip whose plan is open
+let tripDraft = null, tripView = null, tripAsk = null;   // tripAsk: the hotel day waiting on "is there a cable stack today?"   // the trip form while you fill it in, and the trip whose plan is open
 const fresh = () => ({ v:1, units:"lb", days:[], custom:[], sessions:[], active:null, timer:null, tab:"train" });
 let saveBlocked = false, bootBad = null;   // see load()
 let state = load() || fresh();
@@ -972,8 +972,8 @@ const NEEDS_ADJ = /Incline|Decline|Chest-Supported|Spider|Seal Row/;
 function kitOK(x, kit){
   if (!x) return false;
   if (x.m === "Cardio") return CARDIO_ANY.test(x.n) || (kit.cardio || []).some(k => CARDIO_KIT[k] && CARDIO_KIT[k][1].test(x.n));
-  const eq = ["BW"].concat(num(kit.db) > 0 ? ["DB"] : [], kit.cable ? ["CA"] : []); if (!eq.includes(x.e)) return false;
-  if (labelOf(x).gear.some(g => !(g === "cable" && kit.cable) && !(g === "pullbar" && kit.bar))) return false;
+  const eq = ["BW"].concat(num(kit.db) > 0 ? ["DB"] : [], kit.cable === true ? ["CA"] : []); if (!eq.includes(x.e)) return false;
+  if (labelOf(x).gear.some(g => !(g === "cable" && kit.cable === true) && !(g === "pullbar" && kit.bar))) return false;
   if (x.e === "BW" && NOKIT_BW.test(x.n)) return false;
   if ((!kit.bench && (NEEDS_BENCH.test(x.n) || /Bench Dip/.test(x.n))) || (!kit.adj && NEEDS_ADJ.test(x.n))) return false;
   return true;
@@ -1007,7 +1007,7 @@ function hotelItems(day, kit){
     if (!x){ miss.push(cur.m === "Cardio" ? cur.n : cur.m); if (!tpl.ss && out.length && out[out.length-1].ss) out[out.length-1].ss = false; return; }   // its partner loses the link
     used.add(x.id); const D = DEFAULTS[klass(x)] || DEFAULTS.comp, same = x.id === cur.id;
     const keepR = same || x.t === "time";   // a timed stand-in keeps the missed item's duration
-    out.push({ ex:x.id, sets:cur.m === "Cardio" ? (tpl.sets || 1) : Math.min(tpl.sets || 3, 2), lo:keepR ? (tpl.lo || D.lo) : D.lo, hi:keepR ? (tpl.hi || D.hi) : D.hi, rest:same ? (tpl.rest || restFor(x)) : restFor(x), ss:!!tpl.ss, ...(why ? { why } : {}), from:cur.id });
+    out.push({ ex:x.id, sets:cur.m === "Cardio" ? (tpl.sets || 1) : (tpl.sets || 3), lo:keepR ? (tpl.lo || D.lo) : D.lo, hi:keepR ? (tpl.hi || D.hi) : D.hi, rest:same ? (tpl.rest || restFor(x)) : restFor(x), ss:!!tpl.ss, ...(why ? { why } : {}), from:cur.id });
   });
   if (out.length) out[out.length - 1].ss = false;
   return { items:out, miss:[...new Set(miss)] };
@@ -1045,7 +1045,7 @@ function hotelFit(a, day, tr){
       it.sets.forEach(q => { q.w = String(cap); q.r = ""; });
       it.target.why = `Hotel: ${fmtW(cap)} is the heaviest here. Do 12–30 reps and stop 1–2 short of failure.`;
       notes.push(`Light weights keep building muscle when the sets end close to failure. Strength on your heavy lifts may dip a little and comes back within a session or two.`); }
-    else if (x.m !== "Cardio") notes.push("2 hard sets, 1–2 reps short of failure: keeping the sets hard is what holds your strength and size on a short trip, even with fewer of them.");
+    else if (x.m !== "Cardio") notes.push("Your usual sets, 1–2 reps short of failure. Short on time? Drop the last set (Remove last set): keeping the sets hard matters more than how many.");
     it.awayWhy = notes.join(" "); });
 }
 function tripDayObj(tr, q){ return { id:"trip:" + tr.id + ":" + q.date, name:`Hotel · ${q.name}`, items:q.items.map(it => ({ ...it })), away:{ trip:tr.id, date:q.date, forDay:q.dayId } }; }
@@ -2246,7 +2246,7 @@ function tripForm(){
   return `<div class="panel" style="gap:10px" id="tripForm"><b>✈️ ${d.id ? "Change your trip" : "Plan a trip"}</b>
     <div class="row" style="gap:8px;flex-wrap:wrap"><label class="hint">Leaving<br><input type="date" id="tripFrom" value="${esc(d.from || "")}" min="${today}"></label><label class="hint">Back home<br><input type="date" id="tripTo" value="${esc(d.to || "")}" min="${esc(d.from || today)}"></label></div>
     <div class="gfield"><span class="gl">Heaviest dumbbells</span><div class="chips">${[0, ...(U() === "kg" ? [10, 15, 20, 25] : [20, 25, 35, 50])].map(v => ch("db", v, v ? fmtW(v) : "None", +k.db === v)).join("")}<input type="text" inputmode="decimal" id="tripDb" value="${[0, 10, 15, 20, 25, 35, 50].includes(+k.db) ? "" : esc(k.db)}" placeholder="Other" aria-label="Heaviest dumbbells" style="width:80px" autocomplete="off"></div></div>
-    <div class="gfield"><span class="gl">Is there a cable stack?</span>${yn("cable")}</div>
+    <div class="gfield"><span class="gl">Is there a cable stack?</span><div class="chips">${ch("cable", 1, "Yes", k.cable === true)}${ch("cable", 0, "No", k.cable === false)}${ch("cable", "ask", "Find out on the day", k.cable === "ask")}</div></div>
     <div class="gfield"><span class="gl">A flat bench?</span>${yn("bench")}</div>
     <div class="gfield"><span class="gl">An adjustable (incline) bench?</span>${yn("adj")}</div>
     <div class="gfield"><span class="gl">A pull-up bar?</span>${yn("bar")}</div>
@@ -2264,6 +2264,7 @@ function tripCard(){
   const rows = tr.plan.map((q, i) => { const done = !!q.sid, names = q.items.map(it => exById(it.ex).n);
     return `<div class="pitem" style="gap:4px;display:grid"><div class="row" style="gap:6px"><span class="grow"><b>${esc(fmtDate(dayOf(q.date)))}</b>${q.date === today ? " · today" : ""} · for ${esc(q.name)}${done ? " · ✓ done" : q.off ? " · skipped" : ""}</span>
       ${!done && !q.off && on ? `<button class="small go" data-act="tripStart" data-i="${i}" id="tripStart-${i}">Start</button>` : ""}</div>
+      ${tripAsk === i ? `<div class="row" style="gap:8px;flex-wrap:wrap"><b class="grow">Is there a cable stack today?</b><button class="small" data-act="tripCable" data-i="${i}" data-v="1" id="tripCableY-${i}">Yes</button><button class="small" data-act="tripCable" data-i="${i}" data-v="0" id="tripCableN-${i}">No</button></div>` : ""}
       <details><summary class="hint" style="cursor:pointer">${plural(q.items.length, "exercise")}${q.miss.length ? ` · nothing here for ${esc(q.miss.join(", "))}` : ""}</summary>
         <p class="hint">${q.items.map(it => `${esc(exById(it.ex).n)} · ${it.sets} × ${exById(it.ex).t === "time" ? `${fmtTime(it.lo)}–${fmtTime(it.hi)}` : `${it.lo}–${it.hi}`}${it.why ? ` <i>(${esc(it.why)})</i>` : ""}`).join("<br>")}</p>
         ${done ? "" : `<div class="btnrow"><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="-1" id="tripEarly-${i}" ${q.date <= tr.from ? "disabled" : ""}>◀ Day earlier</button><button class="small ghost" data-act="tripShift" data-i="${i}" data-v="1" id="tripLate-${i}" ${q.date >= tr.to ? "disabled" : ""}>Day later ▶</button><button class="small ghost" data-act="tripSkip" data-i="${i}" id="tripSkip-${i}">${q.off ? "Put it back" : "Skip this one"}</button></div>`}</details></div>`; }).join("");
@@ -2902,7 +2903,8 @@ const loaded = ex => !["BW","BA"].includes(ex.e);
 function doneBefore(exId){ return state.sessions.some(s => s.items.some(it => it.ex === exId)); }
 function swapSuggestions(exId, exclude){
   const cur = exById(exId), pat = patternOf(cur), kl = klass(cur), curWords = words(cur.n);
-  const aw = state.active && state.active.away && trips().find(t => t.id === state.active.away.trip), fits = x => aw ? kitOK(x, aw.kit) : gearOK(x);   // on a trip: only what the hotel has
+  const aw = state.active && state.active.away && trips().find(t => t.id === state.active.away.trip), awq = aw && aw.plan.find(q => q.date === state.active.away.date && q.dayId === state.active.away.forDay),
+    fits = x => aw ? kitOK(x, { ...aw.kit, ...(awq && awq.cable != null ? { cable:awq.cable } : {}) }) : gearOK(x);   // on a trip: only what the hotel has
   const scored = lib().filter(x => x.id !== exId && !exclude.includes(x.id) && x.t === cur.t && x.m === cur.m && fits(x)).map(x => {
     let sc = 0, why = [];
     if (patternOf(x) === pat){ sc += 4; }
@@ -4347,13 +4349,18 @@ document.addEventListener("click", e => {
     case "tripEdit": { const tr = tripOn() || tripAhead(); if (tr){ tripDraft = { id:tr.id, from:tr.from, to:tr.to, kit:{ ...tr.kit } }; render(); } break; }
     case "tripFormClose": tripDraft = null; render(); break;
     case "tripKit": { const k = tripDraft.kit, key = b.dataset.k, v = b.dataset.v;
-      if (key === "db") k.db = +v; else if (key === "cardio"){ const L = k.cardio || (k.cardio = []), i = L.indexOf(v); if (i >= 0) L.splice(i, 1); else L.push(v); } else k[key] = v === "1";
+      if (key === "db") k.db = +v; else if (key === "cable") k.cable = v === "ask" ? "ask" : v === "1"; else if (key === "cardio"){ const L = k.cardio || (k.cardio = []), i = L.indexOf(v); if (i >= 0) L.splice(i, 1); else L.push(v); } else k[key] = v === "1";
       render(); break; }
     case "tripSave": { const d = tripDraft; if (!d || !d.from || !d.to || d.to < d.from || d.kit.cable == null) break;
       const old = d.id ? state.trips.find(t => t.id === d.id) : null, tr = tripMake(d.from, d.to, d.kit, old);
       if (old) Object.assign(old, tr, { edited:false }); else state.trips.push(tr);
       tripDraft = null; save(); render(); showToast(`Trip saved: ${plural(tr.plan.filter(q => !q.sid).length, "hotel workout")} ready.`); break; }
-    case "tripStart": { const tr = tripOn(), q = tr && tr.plan[+b.dataset.i]; if (!q || state.active) break; startSession(tripDayObj(tr, q)); state.tab = "train"; save(); render(); scrollTo(0, 0); break; }
+    case "tripStart": { const tr = tripOn(), i = +b.dataset.i, q = tr && tr.plan[i]; if (!q || state.active) break;
+      if (tr.kit.cable === "ask" && q.cable == null){ tripAsk = i; render(); break; }
+      startSession(tripDayObj(tr, q)); state.tab = "train"; save(); render(); scrollTo(0, 0); break; }
+    case "tripCable": { const tr = tripOn(), q = tr && tr.plan[+b.dataset.i]; if (!q || state.active) break; tripAsk = null; q.cable = b.dataset.v === "1";
+      const d = state.days.find(x => x.id === q.dayId); if (d){ const h = hotelItems(d, { ...tr.kit, cable:q.cable }); q.items = h.items; q.miss = h.miss; }
+      startSession(tripDayObj(tr, q)); state.tab = "train"; save(); render(); scrollTo(0, 0); break; }
     case "tripSkip": { const tr = tripOn() || tripAhead(), q = tr && tr.plan[+b.dataset.i]; if (!q) break; q.off = !q.off; tr.edited = true; save(); render(); break; }
     case "tripShift": { const tr = tripOn() || tripAhead(), q = tr && tr.plan[+b.dataset.i]; if (!q) break; const nd = dkey(addDays(dayOf(q.date), +b.dataset.v));
       if (nd < tr.from || nd > tr.to) break; if (tr.plan.some(o => o !== q && o.date === nd)){ showToast("There's already a workout that day."); break; } q.date = nd; tr.plan.sort((a, c) => a.date < c.date ? -1 : 1); tr.edited = true; save(); render(); break; }
