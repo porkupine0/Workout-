@@ -113,6 +113,7 @@ textarea{min-height:90px;resize:vertical;font-size:max(16px, 0.765rem)}
 .fbrow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:6px;font-size:0.824rem;font-weight:600}
 .fbrow>span:first-child{min-width:84px}.fbx>span:first-child{flex-basis:100%}
 .fbpanel .chip{font-size:0.765rem;padding:6px 10px}
+.fbl{font-size:0.706rem;font-weight:700;opacity:.75;min-width:52px}
 .fbpanel .chip[aria-pressed="true"]{background:#fff;color:#111;border-color:#fff;box-shadow:0 0 0 2px #111 inset}
 .svlist{display:flex;flex-direction:column;gap:8px;margin:8px 0}
 .svrow{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center}
@@ -2475,28 +2476,39 @@ function targetLine(it, ex){
 // sessions running and no progress → one set more (two exercises if it keeps asking); a weak pump alone adds nothing. The planned build-week sets and volume
 // caps still apply. Exercises: the stimulus-vs-joints rating steers swaps and the next block's picks, and "Hurt"
 // counts as a pain flag.
-const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Great"], FB_JOINT = ["Fine", "Achy", "Hurt"];
+const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Great"], FB_JOINT = ["Fine", "Achy", "Hurt"];   // shown best-first: Muscle as Great, Good, Barely (stored 2, 1, 0), so a good day is always the left side
 function fbMuscles(sess){ return [...new Set(sess.items.filter(it => it.sets.some(q => q.done && q.tag !== "W")).map(it => exById(it.ex).m).filter(m => LIFT_MUSCLES.includes(m) && m !== "Core"))]; }
 function fbPanel(s){
   const ms = fbMuscles(s), xs = s.items.filter(it => it.sets.some(q => q.done && q.tag !== "W") && LIFT_MUSCLES.includes(exById(it.ex).m)), fb = s.fb || {};
   if (!ms.length || s.away) return "";   // hotel workouts don't tune the home plan, so they don't ask
   const ch = (act, key, i, v, l, on) => `<button class="chip" data-act="${act}" data-k="${esc(key)}" data-v="${v}" id="${act}-${i}-${v}" aria-pressed="${on}">${l}</button>`;
   return `<details class="fbpanel" id="fbPanel" ${s.fbOpen === false ? "" : "open"}><summary style="cursor:pointer;font-weight:800">Quick feedback <span style="font-weight:600;opacity:.75">(optional, ~10 seconds)</span></summary>
-    <p style="font-size:0.765rem;opacity:.85;margin:6px 0">It tunes sets per muscle and picks better exercises over time.</p>
-    <div style="font-weight:700;margin-top:4px">Still sore from last time when you started?</div>
+    <p style="font-size:0.765rem;opacity:.85;margin:6px 0">It tunes sets per muscle and picks better exercises over time. If today felt normal, one tap does it all; then change any that were different.</p>
+    <button class="small" data-act="fbAllOk" id="fbAllOk" style="width:100%">👍 All normal: not sore, felt every muscle, joints fine</button>
+    <div style="font-weight:700;margin-top:8px">Were these muscles still sore from last time when you started?</div>
     ${ms.map((m, i) => `<div class="fbrow"><span>${m}</span><span class="chips">${FB_SORE.map((l, v) => ch("fbSore", m, i, v, l, (fb.m || {})[m] && fb.m[m].sore === v)).join("")}</span></div>`).join("")}
-    <div style="font-weight:700;margin-top:8px">Each exercise: muscle worked · joints</div>
-    ${xs.map((it, i) => { const r = (fb.x || {})[it.ex] || {}; return `<div class="fbrow fbx"><span>${esc(exById(it.ex).n)}</span><span class="chips">${FB_STIM.map((l, v) => ch("fbStim", it.ex, i, v, l, r.stim === v)).join("")}</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbJoint", it.ex, i, v, l, r.joint === v)).join("")}</span></div>`; }).join("")}
+    <div style="font-weight:700;margin-top:10px">Each exercise: tap one in each row</div>
+    <p style="font-size:0.735rem;opacity:.85;margin:2px 0 0"><b>Muscle:</b> how well you felt the target muscle working (the pump or burn). <b>Joints:</b> how your joints felt during it.</p>
+    <div class="fbrow fbx"><span>Same for all exercises</span><span class="fbl">Muscle</span><span class="chips">${[2, 1, 0].map(v => ch("fbAllStim", "all", "a", v, FB_STIM[v], xs.length > 0 && xs.every(it => ((fb.x || {})[it.ex] || {}).stim === v))).join("")}</span>
+      <span class="fbl">Joints</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbAllJoint", "all", "a", v, l, xs.length > 0 && xs.every(it => ((fb.x || {})[it.ex] || {}).joint === v))).join("")}</span></div>
+    ${xs.map((it, i) => { const r = (fb.x || {})[it.ex] || {}; return `<div class="fbrow fbx"><span>${esc(exById(it.ex).n)}</span><span class="fbl">Muscle</span><span class="chips">${[2, 1, 0].map(v => ch("fbStim", it.ex, i, v, FB_STIM[v], r.stim === v)).join("")}</span><span class="fbl">Joints</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbJoint", it.ex, i, v, l, r.joint === v)).join("")}</span></div>`; }).join("")}
   </details>`;
 }
-function fbSet(kind, key, v){
+function fbSet(kind, key, v, force){
   const sess = state.sessions.find(x => x.id === summary.id); if (!sess) return;
   const fb = sess.fb || (sess.fb = {}), box = kind === "sore" ? (fb.m || (fb.m = {})) : (fb.x || (fb.x = {})), e = box[key] || (box[key] = {});
-  e[kind] = e[kind] === v ? undefined : v;
+  e[kind] = !force && e[kind] === v ? undefined : v;   // tapping your answer again clears it; the "all" buttons always set
   if (kind !== "sore"){ const r = state.rate[key] || (state.rate[key] = {}), L = (r.sfr || (r.sfr = [])).filter(q => q.sid !== sess.id);
     if (e.stim != null || e.joint != null) L.push({ sid:sess.id, at:sess.end, stim:e.stim, joint:e.joint }); r.sfr = L.slice(-6);
     const it = sess.items.find(q => q.ex === key); if (it && kind === "joint"){ if (e.joint === 2) it.pain = true; else if (it.painFb) delete it.pain; if (e.joint === 2) it.painFb = true; else delete it.painFb; } }
-  summary.fb = JSON.parse(JSON.stringify(fb)); save(); render();
+  summary.fb = JSON.parse(JSON.stringify(fb)); if (!force){ save(); render(); }
+}
+// one answer for every exercise (or everything at once), then you change the odd one out
+function fbAll(kinds){
+  const sess = state.sessions.find(x => x.id === summary.id); if (!sess) return;
+  const xs = sess.items.filter(it => it.sets.some(q => q.done && q.tag !== "W") && LIFT_MUSCLES.includes(exById(it.ex).m));
+  Object.entries(kinds).forEach(([k, v]) => { if (k === "sore") fbMuscles(sess).forEach(m => fbSet("sore", m, v, true)); else xs.forEach(it => fbSet(k, it.ex, v, true)); });
+  save(); render();
 }
 // stimulus vs joint cost, averaged over your last 3 ratings: { stim 0–2, joint 0–2, n }
 function sfrOf(exId){ const L = ((state.rate[exId] || {}).sfr || []).slice(-3); if (!L.length) return null;
@@ -4507,6 +4519,9 @@ document.addEventListener("click", e => {
     case "fbSore": fbSet("sore", b.dataset.k, +b.dataset.v); break;
     case "fbStim": fbSet("stim", b.dataset.k, +b.dataset.v); break;
     case "fbJoint": fbSet("joint", b.dataset.k, +b.dataset.v); break;
+    case "fbAllStim": fbAll({ stim:+b.dataset.v }); break;
+    case "fbAllJoint": fbAll({ joint:+b.dataset.v }); break;
+    case "fbAllOk": fbAll({ sore:0, stim:1, joint:0 }); break;
     case "histMore": histShow += 25; render(); break;
     case "tmrAdd": if (state.timer){ state.timer.end += (+b.dataset.v)*1000; state.timer.total = Math.max(5, state.timer.total + (+b.dataset.v)); save(); renderDock(); } break;
     case "tmrClose": state.timer = null; save(); renderDock(); break;
