@@ -2476,7 +2476,7 @@ function targetLine(it, ex){
 // sessions running and no progress → one set more (two exercises if it keeps asking); a weak pump alone adds nothing. The planned build-week sets and volume
 // caps still apply. Exercises: the stimulus-vs-joints rating steers swaps and the next block's picks, and "Hurt"
 // counts as a pain flag.
-const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Great"], FB_JOINT = ["Fine", "Achy", "Hurt"];
+const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Great"], FB_JOINT = ["Fine", "Achy", "Hurt"];   // shown best-first: Muscle as Great, Good, Barely (stored 2, 1, 0), so a good day is always the left side
 function fbMuscles(sess){ return [...new Set(sess.items.filter(it => it.sets.some(q => q.done && q.tag !== "W")).map(it => exById(it.ex).m).filter(m => LIFT_MUSCLES.includes(m) && m !== "Core"))]; }
 function fbPanel(s){
   const ms = fbMuscles(s), xs = s.items.filter(it => it.sets.some(q => q.done && q.tag !== "W") && LIFT_MUSCLES.includes(exById(it.ex).m)), fb = s.fb || {};
@@ -2489,9 +2489,9 @@ function fbPanel(s){
     ${ms.map((m, i) => `<div class="fbrow"><span>${m}</span><span class="chips">${FB_SORE.map((l, v) => ch("fbSore", m, i, v, l, (fb.m || {})[m] && fb.m[m].sore === v)).join("")}</span></div>`).join("")}
     <div style="font-weight:700;margin-top:10px">Each exercise: tap one in each row</div>
     <p style="font-size:0.735rem;opacity:.85;margin:2px 0 0"><b>Muscle:</b> how well you felt the target muscle working (the pump or burn). <b>Joints:</b> how your joints felt during it.</p>
-    <div class="fbrow fbx"><span>Same for all exercises</span><span class="fbl">Muscle</span><span class="chips">${FB_STIM.map((l, v) => ch("fbAllStim", "all", "a", v, l, xs.length > 0 && xs.every(it => ((fb.x || {})[it.ex] || {}).stim === v))).join("")}</span>
+    <div class="fbrow fbx"><span>Same for all exercises</span><span class="fbl">Muscle</span><span class="chips">${[2, 1, 0].map(v => ch("fbAllStim", "all", "a", v, FB_STIM[v], xs.length > 0 && xs.every(it => ((fb.x || {})[it.ex] || {}).stim === v))).join("")}</span>
       <span class="fbl">Joints</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbAllJoint", "all", "a", v, l, xs.length > 0 && xs.every(it => ((fb.x || {})[it.ex] || {}).joint === v))).join("")}</span></div>
-    ${xs.map((it, i) => { const r = (fb.x || {})[it.ex] || {}; return `<div class="fbrow fbx"><span>${esc(exById(it.ex).n)}</span><span class="fbl">Muscle</span><span class="chips">${FB_STIM.map((l, v) => ch("fbStim", it.ex, i, v, l, r.stim === v)).join("")}</span><span class="fbl">Joints</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbJoint", it.ex, i, v, l, r.joint === v)).join("")}</span></div>`; }).join("")}
+    ${xs.map((it, i) => { const r = (fb.x || {})[it.ex] || {}; return `<div class="fbrow fbx"><span>${esc(exById(it.ex).n)}</span><span class="fbl">Muscle</span><span class="chips">${[2, 1, 0].map(v => ch("fbStim", it.ex, i, v, FB_STIM[v], r.stim === v)).join("")}</span><span class="fbl">Joints</span><span class="chips">${FB_JOINT.map((l, v) => ch("fbJoint", it.ex, i, v, l, r.joint === v)).join("")}</span></div>`; }).join("")}
   </details>`;
 }
 function fbSet(kind, key, v, force){
