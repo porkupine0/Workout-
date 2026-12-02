@@ -213,6 +213,17 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(!same.bwDB, 'no dumbbells: no dumbbell moves', JSON.stringify(same.bwMiss));
   ok(same.timed && same.timed[0] === 1200 && same.timed[1] === 1800, 'a cardio stand-in keeps the duration', JSON.stringify(same.timed));
   ok(same.dupFree, 'no exercise twice in a hotel workout', '');
+  // records stay apart: 3x25 on light hotel dumbbells can't hide a home best day, and a hotel set earns no badge against home history
+  const rec = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, DB = F('Dumbbell Bench Press'), S = (w, r) => ({ w:String(w), r:String(r), done:true });
+    state.active = null; state.trips = [];
+    const mk = (id, end, w, reps, extra) => ({ id, dayId:'d1', start:end-3600e3, end, items:[{ ex:DB, sets:reps.map(r => S(w, r)) }], ...(extra || {}) });
+    state.sessions = [mk('a', Date.now()-3*W, 60, [8,8,8]), mk('h', Date.now()-W, 35, [25,25,25], { away:{ trip:'x', date:'2026-01-01' } })];
+    const homeNew = [{ ex:DB, sets:[S(60,9), S(60,8), S(60,8)] }], hotelNew = [{ ex:DB, sets:[S(35,30), S(35,28), S(35,26)] }];
+    const out = { home:sessionPRs(homeNew, undefined, false).prs.length, hotel:sessionPRs(hotelNew, undefined, true).prs.length, hotelVsHome:sessionPRs(hotelNew, undefined, false).prs.length };
+    state.sessions = [mk('h', Date.now()-W, 35, [25,25,25], { away:{ trip:'x', date:'2026-01-01' } })]; out.noHomeHist = prHistory(DB, null, false).n;
+    state.sessions = []; return out; });
+  ok(rec.home === 1, 'a home record still fires after a hotel 3x25', JSON.stringify(rec));
+  ok(rec.hotel === 1 && rec.noHomeHist === 0, 'hotel sets only count against hotel history, never home', JSON.stringify(rec));
   // an unfinished week stays open through the first home week back; a finished one doesn't
   const rw = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, D = 864e5, real = Date.now, DB = F('Dumbbell Bench Press');
     const B = weekOf(real()), A = B - 7*D, ses = (id, end, extra) => ({ id, dayId:'d1', dayName:'A', start:end - 3600e3, end, items:[{ ex:DB, sets:[{ w:'60', r:'10', done:true }] }], ...(extra || {}) });

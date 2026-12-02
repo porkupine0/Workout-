@@ -91,3 +91,29 @@ These come from search-result summaries. The journal hosts were blocked when thi
 - Hotel days skip the feedback questions and the typo / too-heavy checks, so a mistyped hotel weight is saved as entered.
 
 **Possible follow-ups:** a ↓ for hotel days in the workout list; hotel workouts for a trip with no regular gym days set up.
+
+---
+
+## Tempo sets for hotel workouts (planned, not started; advisor-reviewed)
+
+**Why:** with 50 lb dumbbells, a lift you do heavy at home turns into 20–30 reps. Slower reps (a pause in the stretch, a lengthened negative) make a light weight hard in 8–15 reps, and the user wants to record that.
+
+### What the research says
+From search-result summaries; the full papers were mostly not opened, so treat the numbers as provisional.
+- **Slow vs fast eccentric (2 s vs 4 s):** Azevedo, Oliveira & Schoenfeld 2022. Only the abstract and results were read (the page was cut off). 10 untrained adults, one leg per tempo, 70% 1RM, 8 weeks, sets to failure: similar whole-muscle growth and strength; only vastus medialis favoured 4 s. It shows tempo isn't better; it doesn't test light loads. **Tempo gets to near-failure in fewer reps, it doesn't build more.**
+- **Light loads work if sets end near failure:** Schoenfeld 2017 (already cited above).
+- **Very slow reps:** Schoenfeld 2015 (8 studies): over ~10 s per rep looks worse for growth. Few controlled studies. Keep the whole rep well under 10 s.
+- **Amdi & King 2025 meta-analysis (fast vs slow eccentric):** could not be read; effect sizes unknown. Don't cite it for numbers.
+- **Long muscle length:** lengthened partials do at least as well as full range for size (2025 PeerJ, 30 trained adults; Stronger by Science review), and long-length isometrics beat short-length ones (Oranchuk 2019 review). **No trial found compares a pause at the bottom of a rep with touch-and-go**, so the pause is an inference from long-length work.
+- Don't cite the 43% calf figure (a preprint seen only in a news write-up).
+
+### Plan (v1, hotel sessions only)
+0. **Records bug (fixed):** `prHistory` had no `away` filter, so hotel sets fed home records (3×25 at 50 lb could hide a real home best day or rep record). Now home workouts compare only with home history and a hotel workout only with earlier hotel workouts; the records tables and block records show home only.
+1. **Scope:** hotel (`away`) sessions only. At home, fewer reps at the same weight would read as a regression to `targetFor`, stalls and e1RM.
+2. **Data:** optional `tempo: { pause, neg }` (seconds) per item, copied onto the saved item. Absent means normal.
+3. **Available vs suggested:** the chips (Normal / Pause / Slow negative / Both) show on every hotel rep exercise, including bodyweight stand-ins (push-ups for bench). **Suggested** (pre-selected) when the normal-tempo reps at the cap would pass about 15, estimated from the home e1RM of the lift (or of `from` for a stand-in with no history). That is a gate, not a rep prescription.
+4. **No tempo-to-reps formula.** First tempo day: range 8–15 reps, no target, 1–2 reps from failure. Next hotel day with that tempo: above 15 reps last time, add 1 s of pause (max 3 s); below 8, go back to normal reps. Compare only with the last **hotel** item for that exercise **with the same tempo**, using a new lookup (not `lastPerf`, which returns a home session if one came between).
+5. **Technique by movement (`patternOf`):** pause only where the muscle works stretched at the bottom (press, fly, row to full reach, squat, lunge, RDL, pulldown, lateral raise is slow negative). Where the arm hangs straight (standing curl, kickback) the pause does little: use slow negative, and when unsure use slow negative.
+6. **Bounds:** pause 1–3 s, negative 3–4 s, whole rep well under 10 s.
+7. **UI:** the chip row on the hotel exercise card, tempo in set history. "Normal" keeps the 12–30 reps behaviour.
+8. **Tests:** home targets and home PRs unchanged after tempo and capped hotel sessions (including a record that a hotel set would have blocked); hotel day after a home Friday still compares with the last hotel day; no e1RM point from a tempo set; backup round-trip with and without `tempo`.
