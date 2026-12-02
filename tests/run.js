@@ -176,7 +176,9 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.sessions = [ses('a', Date.now()-4*W, 60, [10,9,8]), ses('b', Date.now()-3*W, 60, [11,10,9])]; expoCache.key = Math.random();
     const tr = { id:'t2', from:dkey(Date.now()), to:dkey(Date.now() + 3*D), kit:{ ...kit, db:35 }, plan:[] }; state.trips = [tr];
     const q = { date:tr.from, dayId:'d1', name:'A', items:[{ ex:DB, sets:2, lo:8, hi:12, rest:120, ss:false, from:DB }], miss:[] };
-    tr.plan = [q]; startSession(tripDayObj(tr, q)); const it = state.active.items[0]; out.cap = { w:it.sets[0].w, hi:it.hi, n:it.sets.length, away:!!state.active.away };
+    tr.plan = [q]; startSession(tripDayObj(tr, q)); const it = state.active.items[0]; out.cap = { w:it.sets[0].w, hi:it.hi, n:it.sets.length, away:!!state.active.away, tempo:it.tempo || null, lo:it.lo };
+    // lighter cut (55 lb): normal reps stay in range, so no tempo is pre-selected and the 12-30 reps rule stands
+    state.active = null; tr.kit.db = 55; startSession(tripDayObj(tr, q)); { const i2 = state.active.items[0]; out.cap55 = { hi:i2.hi, tempo:i2.tempo || null }; } state.active = null; tr.kit.db = 35; startSession(tripDayObj(tr, q));
     state.active.items[0].sets.forEach(z => { z.r = '20'; z.done = true; }); tryFinish(true); out.marked = !!tr.plan[0].sid; out.savedAway = !!state.sessions.slice(-1)[0].away;
     // backup round-trip keeps the trip
     out.trips = state.trips.length; state.trips = []; state.sessions = []; state.days = []; state.block = { id:'b0', n:1, start:Date.now(), weeks:6, intro:false, scheme:0 }; state.active = null; summary = null; return out; });
@@ -185,7 +187,9 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(trv.weekNoTrip === trv.weekA + 1 && trv.weekTrip === trv.weekA, 'a Wed-to-Tue trip keeps the same block week', JSON.stringify({ a:trv.weekA, no:trv.weekNoTrip, trip:trv.weekTrip }));
   ok(trv.allKit && trv.covered && trv.hotelN === trv.dayN, 'hotel workout uses only the kit and covers the muscles', JSON.stringify(trv.names));
   ok(trv.cable, 'a cable stack brings cable moves back', '');
-  ok(trv.cap.w === '35' && trv.cap.hi === 30 && trv.cap.n === 2 && trv.cap.away, 'dumbbells capped at the heaviest, reps go up, 2 hard sets', JSON.stringify(trv.cap));
+  ok(trv.cap.w === '35' && trv.cap.n === 2 && trv.cap.away, 'dumbbells capped at the heaviest, 2 hard sets', JSON.stringify(trv.cap));
+  ok(trv.cap.tempo && trv.cap.hi === 15 && trv.cap.lo === 8, 'a heavy home lift capped far below starts on a tempo, 8-15 reps', JSON.stringify(trv.cap));
+  ok(trv.cap55.hi === 30 && !trv.cap55.tempo, 'a smaller cap keeps 12-30 reps with no tempo', JSON.stringify(trv.cap55));
   ok(trv.marked && trv.savedAway, 'finishing a hotel day ticks it off and saves it as away', JSON.stringify(trv));
   // home targets are identical with or without hotel sessions, whatever happened at the hotel
   const same = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, D = 864e5, S = (w, r) => ({ w:String(w), r:String(r), done:true, rir:2 });
@@ -213,6 +217,36 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(!same.bwDB, 'no dumbbells: no dumbbell moves', JSON.stringify(same.bwMiss));
   ok(same.timed && same.timed[0] === 1200 && same.timed[1] === 1800, 'a cardio stand-in keeps the duration', JSON.stringify(same.timed));
   ok(same.dupFree, 'no exercise twice in a hotel workout', '');
+  // tempo sets: read only by lastTempo, never by targets, last time, stalls, PRs or e1RM
+  const tpt = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, DB = F('Dumbbell Bench Press'), S = (w, r, x) => ({ w:String(w), r:String(r), done:true, rir:2, ...(x || {}) });
+    state.active = null; state.trips = [];
+    const mk = (id, end, sets, extra) => ({ id, dayId:'d1', start:end-3600e3, end, items:[{ ex:DB, sets }], ...(extra || {}) });
+    const away = { trip:'x', date:'2026-01-01' }, P2 = { p:2, n:0 };
+    const home = [mk('a', Date.now()-4*W, [S(60,10), S(60,9), S(60,8)]), mk('b', Date.now()-3*W, [S(60,11), S(60,10), S(60,9)])], T = () => { expoCache.key = Math.random(); return JSON.stringify(targetFor({ ex:DB, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] })); };
+    const out = {}; state.sessions = home; const base = T(); out.gate = tempoGate(exById(DB), 35); out.gateOff = tempoGate(exById(DB), 80);
+    const hot = mk('h', Date.now()-W, [S(50,18,{ tp:P2 }), S(50,17,{ tp:P2 }), S(50,16,{ tp:P2 })], { away });
+    state.sessions = home.concat(hot); out.homeSame = T() === base;
+    state.active = { away:{ trip:'x' }, items:[] }; expoCache.key = Math.random();
+    out.lastIsHome = lastPerf(DB).at === home[1].end; out.hotelHist = prHistory(DB, null, true).n; out.expoN = exposuresRaw(DB).length;
+    out.chart = exHistory(DB).pts.every(q => !q.sets.some(z => z.tp) || q.best === 0);
+    out.lt = lastTempo(DB, P2) && lastTempo(DB, P2).sets.length; out.adv = tempoAdvice(DB).pz; out.advNote = !!tempoAdvice(DB).note;
+    state.sessions = home.concat(mk('h', Date.now()-W, [S(50,6,{ tp:P2 }), S(50,6,{ tp:P2 })], { away })); out.advLow = tempoAdvice(DB).pz;
+    state.active = null; state.sessions = []; return out; });
+  ok(tpt.gate > 15 && tpt.gateOff === 0, 'tempo is suggested only when home numbers say 15+ reps at the hotel weight', JSON.stringify(tpt));
+  ok(tpt.homeSame && tpt.lastIsHome && tpt.hotelHist === 0 && tpt.expoN === 2 && tpt.chart, 'tempo sets stay out of targets, last time, PRs and the e1RM chart', JSON.stringify(tpt));
+  ok(tpt.lt === 3 && tpt.adv === 3 && tpt.advNote && tpt.advLow === 1, 'next tempo day: over 15 reps adds a second, under 8 shortens it', JSON.stringify(tpt));
+  // tempo survives a reload or backup, no target is safe, and Normal never brings back a stale weight
+  const tpr = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, DB = F('Dumbbell Shoulder Press'), out = {};
+    const it = { ex:DB, lo:8, hi:12, sets:[{ w:'35', r:'', done:false }, { w:'35', r:'12', done:true, tp:{ p:2, n:3 } }], target:{ w:'35', reps:['8','8'], kind:'same', why:'x' } };
+    applyTempo(it, { p:2, n:3 }); const keep = JSON.parse(JSON.stringify({ active:{ items:[it] }, sessions:[{ items:[{ ex:DB, sets:[{ w:'35', r:'12', done:true, tp:{ p:2, n:3 } }] }] }] })); cleanState(keep);
+    const k = keep.active.items[0]; out.kept = !!(k.tempo && k.tempo.p === 2 && k.pre && k.sessions === undefined) && keep.sessions[0].items[0].sets[0].tp.n === 3 && k.sets[1].tp.p === 2;
+    const bad = JSON.parse(JSON.stringify({ active:{ items:[{ ex:DB, sets:[{ w:'1', r:'1', tp:'x' }, { w:'1', r:'1', tp:{ p:99, n:'z' } }], tempo:{ p:'q' }, pre:{ lo:1 } }] }, sessions:[] })); cleanState(bad);
+    const b0 = bad.active.items[0]; out.bad = !b0.sets[0].tp && b0.sets[1].tp.p === 5 && b0.sets[1].tp.n === 0 && !b0.tempo && !b0.pre;
+    const nt = { ex:DB, lo:8, hi:12, sets:[{ w:'', r:'' }] }; applyTempo(nt, { p:2, n:0 }); out.noTgt = !/undefined/.test(targetLine(nt, exById(DB))) && !!nt.tempo; applyTempo(nt, null); out.noTgtBack = !nt.tempo && !nt.pre;
+    const st = { ex:DB, lo:12, hi:30, sets:[{ w:'35', r:'' }], target:{ w:'35', reps:[''], kind:'same', why:'Hotel' } }; applyTempo(st, { p:0, n:3 }); st.target.w = '40'; st.sets[0].w = '40'; applyTempo(st, null); out.noStale = st.target.w === '40' && st.hi === 30 && st.target.why === 'Hotel';
+    return out; });
+  ok(tpr.kept && tpr.bad, 'tempo on sets and items survives a reload or backup; bad values are cleaned', JSON.stringify(tpr));
+  ok(tpr.noTgt && tpr.noTgtBack && tpr.noStale, 'a tempo chip is safe with no target and Normal never restores a stale weight', JSON.stringify(tpr));
   // records stay apart: 3x25 on light hotel dumbbells can't hide a home best day, and a hotel set earns no badge against home history
   const rec = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, DB = F('Dumbbell Bench Press'), S = (w, r) => ({ w:String(w), r:String(r), done:true });
     state.active = null; state.trips = [];
