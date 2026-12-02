@@ -91,3 +91,28 @@ These come from search-result summaries. The journal hosts were blocked when thi
 - Hotel days skip the feedback questions and the typo / too-heavy checks, so a mistyped hotel weight is saved as entered.
 
 **Possible follow-ups:** a ↓ for hotel days in the workout list; hotel workouts for a trip with no regular gym days set up.
+
+---
+
+## Tempo sets for hotel workouts (planned, not started)
+
+**Why:** with 50 lb dumbbells, a lift you do heavy at home turns into 20–30 reps. Slower reps (a pause in the stretch, a lengthened negative) make a light weight hard in 8–15 reps, and the user wants to record that.
+
+### What the research says
+From search-result summaries. The full papers could not be opened here, so treat the numbers as provisional.
+- **Slow vs fast reps (eccentric 2 s vs 4 s):** Azevedo, Oliveira & Schoenfeld 2022 (read in full): 10 untrained adults, one leg per tempo, 8 weeks, sets to failure. Whole-muscle growth and strength were similar. Only vastus medialis favoured 4 s. **Tempo is a way to reach near-failure with a light load, not a better stimulus.**
+- **Very slow reps:** Schoenfeld 2015 (8 studies): over ~10 s per rep looks worse for growth. Few controlled studies. Keep the whole rep well under 10 s.
+- **Amdi & King 2025 meta-analysis (fast vs slow eccentric):** could not be read; its effect sizes are unknown. Don't cite it for numbers.
+- **Long muscle length:** lengthened partials do at least as well as full range for size (2025 PeerJ, 30 trained adults; Stronger by Science review), and long-length isometrics beat short-length ones (Oranchuk 2019 review). That supports loading the stretched position. **No trial found compares a pause at the bottom of a rep with touch-and-go**, so the pause is an inference from long-length work, not a tested result.
+- Don't cite the 43% calf figure (a preprint seen only in a news write-up).
+
+### Plan (v1, hotel sessions only)
+1. **Scope:** hotel (`away`) sessions only. At home, fewer reps at the same weight would read as a regression to `targetFor`, stalls and e1RM.
+2. **Data:** optional `tempo: { pause, neg }` (seconds) per item, copied onto the saved item. Absent means normal.
+3. **When offered:** only in the capped-dumbbell branch of `hotelFit` (target weight above the hotel's heaviest), as an alternative to 12–30 reps. A stand-in with no history uses the replaced lift (`from`) only as a coarse "this is clearly too light" check.
+4. **No tempo-to-reps formula.** None is validated. The first tempo day shows a rep range with no target, at 1–2 reps from failure. Later hotel days compare only with the last hotel set done at the same tempo.
+5. **Technique by movement (`patternOf`):** pause in the stretch only where the bottom is loaded (press, fly, row, squat, lunge, curl, pulldown, RDL); slow negative where it isn't (lateral raise, rear delt, etc.).
+6. **Bounds:** pause 1–3 s, negative 3–4 s, whole rep well under 10 s.
+7. **UI:** one chip row on the hotel exercise (Normal / Pause / Slow negative / Both), tempo shown in set history. "Normal" keeps the 12–30 reps behaviour.
+8. **Must fix first (found in the code check):** `exHistory` (exercise page and Progress chart) and `prHistory` (PR badges, block records) don't filter `away` sessions. Capped hotel sets were over 12 reps so e1RM was null; tempo sets at 8–12 reps would add low e1RM points and could set rep records. Skip tempo sets in `exHistory`/`prHistory` e1RM and rep records.
+9. **Tests:** home targets unchanged after tempo hotel sessions; "last time" on a hotel day matches tempo; no e1RM point or PR from a tempo set; backup round-trip with and without `tempo`.
