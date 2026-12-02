@@ -108,7 +108,7 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Don't cite the 43% calf figure (a preprint seen only in a news write-up).
 
 ### Plan (v1, hotel sessions only)
-0. **Fix first, separately from tempo (live bug):** `prHistory` has no `away` filter, and none of its callers (PR badge at set finish, block records, "rep PR at this weight" table, session PR list) filter either. Hotel sets already feed home records: 3×25 at 50 lb can stand as a rep or best-day record that hides a real home PR. Give `prHistory` the same rule as `lastPerf` (hotel sets only count inside a hotel workout). `exHistory` (exercise page and chart) can keep showing hotel sets, without e1RM for tempo sets.
+0. **Records bug (fixed):** `prHistory` had no `away` filter, so hotel sets fed home records (3×25 at 50 lb could hide a real home best day or rep record). Now home workouts compare only with home history and a hotel workout only with earlier hotel workouts; the records tables and block records show home only.
 1. **Scope:** hotel (`away`) sessions only. At home, fewer reps at the same weight would read as a regression to `targetFor`, stalls and e1RM.
 2. **Data:** optional `tempo: { pause, neg }` (seconds) per item, copied onto the saved item. Absent means normal.
 3. **Available vs suggested:** the chips (Normal / Pause / Slow negative / Both) show on every hotel rep exercise, including bodyweight stand-ins (push-ups for bench). **Suggested** (pre-selected) when the normal-tempo reps at the cap would pass about 15, estimated from the home e1RM of the lift (or of `from` for a stand-in with no history). That is a gate, not a rep prescription.

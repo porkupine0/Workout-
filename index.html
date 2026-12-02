@@ -884,9 +884,11 @@ function dayScore(ex, ws){
 }
 function dayLabel(ex, ws){ const v = Math.round(dayScore(ex, ws)); return loaded(ex) && !isAssisted(ex) && ws.some(q => num(q.w) > 0) ? `Best day: ${v.toLocaleString()} ${U()}` : `Best day: ${v} reps`; }
 // every working set logged for an exercise before a point in time, plus how many sessions and the best day
-function prHistory(exId, before){
-  const ex = exById(exId), out = { sets:[], n:0, day:0 };
-  state.sessions.forEach(s => { if (before != null && s.end >= before) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws)); }); });
+// Records are kept apart: home workouts are measured against home history only, and a hotel workout against earlier
+// hotel workouts, so 3x25 on light hotel dumbbells can't take (or hide) a home record.
+function prHistory(exId, before, away){
+  const ex = exById(exId), out = { sets:[], n:0, day:0 }, hotel = away != null ? !!away : !!(state.active && state.active.away);
+  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws)); }); });
   return out;
 }
 // the records a set breaks against the earlier sets in `prior`, biggest first, as labels like "Rep PR: 185×9"
@@ -920,16 +922,16 @@ function itemPRs(ex, sets, hist){
 function repRecords(ex){
   if (ex.t === "time") return "";
   const as = isAssisted(ex), by = {};
-  prHistory(ex.id).sets.forEach(q => { const w = num(q.w) || 0, r = num(q.r) || 0; if (r && (!by[w] || r > by[w])) by[w] = r; });
+  prHistory(ex.id, null, false).sets.forEach(q => { const w = num(q.w) || 0, r = num(q.r) || 0; if (r && (!by[w] || r > by[w])) by[w] = r; });
   const ws = Object.keys(by).map(Number).sort((a, b) => as ? a - b : b - a), rows = []; let most = 0;
   ws.forEach(w => { if (by[w] > most){ rows.push([w, by[w]]); most = by[w]; } });
   if (rows.length < 2 && !(rows.length && rows[0][0])) return "";
   const lab = w => as ? (w ? `${+w.toFixed(1)} assist` : "no assist") : w ? `${loaded(ex) ? "" : "+"}${+w.toFixed(1)} ${U()}` : "Bodyweight";
   return `<div class="eyebrow">Rep records</div><div class="tablewrap"><table class="st"><thead><tr><th>Weight</th><th>Most reps</th></tr></thead><tbody>${rows.map(([w, r]) => `<tr><td>${lab(w)}</td><td>${r}</td></tr>`).join("")}</tbody></table></div>`;
 }
-function sessionPRs(items, before){
+function sessionPRs(items, before, away){
   const prs = [], prk = {};
-  items.forEach(it => { const ex = exById(it.ex), l = itemPRs(ex, it.sets, prHistory(it.ex, before)); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } });
+  items.forEach(it => { const ex = exById(it.ex), l = itemPRs(ex, it.sets, prHistory(it.ex, before, away)); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } });
   return { prs, prk };
 }
 function volumeOf(sess){ let v = 0; sess.items.forEach(it => { if (exById(it.ex).t === "time") return; it.sets.forEach(s => { if (s.done && s.tag !== "W"){ const w = num(s.w), r = num(s.r); if (w && r) v += w*r; } }); }); return Math.round(v); }
@@ -2846,7 +2848,7 @@ function progressView(){
     <p class="hint">The green zone is 10–20 working sets. Warm-ups aren't counted. A set counts half for a muscle that helps a lot (rows for biceps, presses for triceps, squats for glutes). Most people grow best somewhere in that range.</p></div>`;
   // records
   const recIds = [...new Set(S.flatMap(s => s.items.filter(it => workSets(it.sets).length).map(it => it.ex)))];
-  const recs = recIds.map(id => { const ex = exById(id), h = prHistory(id), P = h.sets.map(q => ({ w:num(q.w) || 0, r:num(q.r) || 0, t:parseTime(q.r) || 0 }));
+  const recs = recIds.map(id => { const ex = exById(id), h = prHistory(id, null, false), P = h.sets.map(q => ({ w:num(q.w) || 0, r:num(q.r) || 0, t:parseTime(q.r) || 0 }));
     if (ex.t === "time") return { id, ex, hold:Math.max(0, ...P.map(q => q.t)) };
     const as = isAssisted(ex), ws = P.map(q => q.w), top = as ? Math.min(...ws) : Math.max(...ws);
     const e1 = loaded(ex) && !as ? Math.max(0, ...P.map(q => e1rm(q.w + baseOf(ex), q.r) || 0)) : 0;
@@ -4068,7 +4070,7 @@ function plogSave(){
     return { ex:ids[i], sets:e.sets.map(s => ({ w:s.w, r:s.r, done:true, ...(s.tag ? { tag:s.tag } : {}) })), targetSets:e.sets.filter(s => s.tag !== "W").length, lo:Math.min(...reps), hi:Math.max(...reps), rest:restFor(x), ss:false }; });
   // a past day's workout is placed at 6 pm that day; today's ends now
   const end = p.date === dkey(Date.now()) ? Date.now() : new Date(dayOf(p.date)).setHours(18, 0, 0, 0), start = end - (p.res.minutes || estMins(items)) * 60000;
-  const { prs, prk } = sessionPRs(items, end);
+  const { prs, prk } = sessionPRs(items, end, false);
   const sess = { id:uid(), dayId:day ? day.id : null, dayName:p.title.trim() || (day ? day.name : "Workout"), start, end, items, prs, prk, from:"photo" };
   const at = state.sessions.findIndex(s => s.end > end);
   if (at < 0) state.sessions.push(sess); else state.sessions.splice(at, 0, sess);
@@ -4337,7 +4339,7 @@ function finishSession(){
   a.items = a.items.filter(it => it.sets.some(s => s.done)).map(it => ({ ...it, sets: it.sets.filter(s => s.done) }));
   if (!a.items.length){ state.active = null; state.timer = null; save(); showToast("No sets were completed, so nothing was saved."); render(); return; }
   // PRs against everything before this workout
-  const { prs, prk } = sessionPRs(a.items);
+  const { prs, prk } = sessionPRs(a.items, undefined, !!a.away);
   const wasDue = blockInfo().due;
   const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
   state.sessions.push(sess); state.active = null; state.timer = null; if (sess.away) tripMark(sess);
