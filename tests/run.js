@@ -235,6 +235,18 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(tpt.gate > 15 && tpt.gateOff === 0, 'tempo is suggested only when home numbers say 15+ reps at the hotel weight', JSON.stringify(tpt));
   ok(tpt.homeSame && tpt.lastIsHome && tpt.hotelHist === 0 && tpt.expoN === 2 && tpt.chart, 'tempo sets stay out of targets, last time, PRs and the e1RM chart', JSON.stringify(tpt));
   ok(tpt.lt === 3 && tpt.adv === 3 && tpt.advNote && tpt.advLow === 1, 'next tempo day: over 15 reps adds a second, under 8 shortens it', JSON.stringify(tpt));
+  // tempo survives a reload or backup, no target is safe, and Normal never brings back a stale weight
+  const tpr = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, DB = F('Dumbbell Shoulder Press'), out = {};
+    const it = { ex:DB, lo:8, hi:12, sets:[{ w:'35', r:'', done:false }, { w:'35', r:'12', done:true, tp:{ p:2, n:3 } }], target:{ w:'35', reps:['8','8'], kind:'same', why:'x' } };
+    applyTempo(it, { p:2, n:3 }); const keep = JSON.parse(JSON.stringify({ active:{ items:[it] }, sessions:[{ items:[{ ex:DB, sets:[{ w:'35', r:'12', done:true, tp:{ p:2, n:3 } }] }] }] })); cleanState(keep);
+    const k = keep.active.items[0]; out.kept = !!(k.tempo && k.tempo.p === 2 && k.pre && k.sessions === undefined) && keep.sessions[0].items[0].sets[0].tp.n === 3 && k.sets[1].tp.p === 2;
+    const bad = JSON.parse(JSON.stringify({ active:{ items:[{ ex:DB, sets:[{ w:'1', r:'1', tp:'x' }, { w:'1', r:'1', tp:{ p:99, n:'z' } }], tempo:{ p:'q' }, pre:{ lo:1 } }] }, sessions:[] })); cleanState(bad);
+    const b0 = bad.active.items[0]; out.bad = !b0.sets[0].tp && b0.sets[1].tp.p === 5 && b0.sets[1].tp.n === 0 && !b0.tempo && !b0.pre;
+    const nt = { ex:DB, lo:8, hi:12, sets:[{ w:'', r:'' }] }; applyTempo(nt, { p:2, n:0 }); out.noTgt = !/undefined/.test(targetLine(nt, exById(DB))) && !!nt.tempo; applyTempo(nt, null); out.noTgtBack = !nt.tempo && !nt.pre;
+    const st = { ex:DB, lo:12, hi:30, sets:[{ w:'35', r:'' }], target:{ w:'35', reps:[''], kind:'same', why:'Hotel' } }; applyTempo(st, { p:0, n:3 }); st.target.w = '40'; st.sets[0].w = '40'; applyTempo(st, null); out.noStale = st.target.w === '40' && st.hi === 30 && st.target.why === 'Hotel';
+    return out; });
+  ok(tpr.kept && tpr.bad, 'tempo on sets and items survives a reload or backup; bad values are cleaned', JSON.stringify(tpr));
+  ok(tpr.noTgt && tpr.noTgtBack && tpr.noStale, 'a tempo chip is safe with no target and Normal never restores a stale weight', JSON.stringify(tpr));
   // records stay apart: 3x25 on light hotel dumbbells can't hide a home best day, and a hotel set earns no badge against home history
   const rec = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id, W = 7*864e5, DB = F('Dumbbell Bench Press'), S = (w, r) => ({ w:String(w), r:String(r), done:true });
     state.active = null; state.trips = [];

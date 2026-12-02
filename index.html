@@ -787,8 +787,10 @@ function cleanState(st){
   (st.saved || []).forEach(d => (d.items || []).forEach(tplItem));
   [st.block, ...(st.blocks || [])].forEach(b => { if (b && typeof b === "object"){ b.n = Math.max(1, Math.round(numOr(b.n, 1))); b.weeks = Math.max(1, Math.min(16, Math.round(numOr(b.weeks, 6)))); b.start = numOr(b.start, Date.now()); } });
   if (st.goals && typeof st.goals === "object") st.goals.minutes = numOr(st.goals.minutes, 60);
-  const setFix = q => { if (q && typeof q === "object"){ ["w","r","rl","rr"].forEach(k => { if (q[k] != null) q[k] = String(q[k]).replace(/[^\d.,:]/g, ""); }); if (q.rir != null) q.rir = numOr(q.rir, null); if (q.rest != null) q.rest = numOr(q.rest, null); } };
-  const itemFix = it => { (it.sets || []).forEach(setFix); ["lo","hi","rest","targetSets"].forEach(k => { if (it[k] != null) it[k] = numOr(it[k], undefined); });
+  const setFix = q => { if (q && typeof q === "object"){ ["w","r","rl","rr"].forEach(k => { if (q[k] != null) q[k] = String(q[k]).replace(/[^\d.,:]/g, ""); }); if (q.rir != null) q.rir = numOr(q.rir, null); if (q.rest != null) q.rest = numOr(q.rest, null); if (q.tp != null) q.tp = cleanTempo(q.tp); if (q.tp == null) delete q.tp; } };
+  const cleanTempo = t => { if (!t || typeof t !== "object") return null; const p = Math.max(0, Math.min(5, Math.round(numOr(t.p, 0)))), n = Math.max(0, Math.min(6, Math.round(numOr(t.n, 0)))); return p || n ? { p, n } : null; };
+  const itemFix = it => { if (it.tempo != null){ it.tempo = cleanTempo(it.tempo); if (!it.tempo) delete it.tempo; } if (it.pre != null && (typeof it.pre !== "object" || !Array.isArray(it.pre.r) || !Array.isArray(it.pre.reps))) delete it.pre; if (it.pre && !it.tempo) delete it.pre;
+    (it.sets || []).forEach(setFix); ["lo","hi","rest","targetSets"].forEach(k => { if (it[k] != null) it[k] = numOr(it[k], undefined); });
     if (it.target && typeof it.target === "object"){ if (it.target.w !== "") it.target.w = numOr(it.target.w, ""); if (Array.isArray(it.target.reps)) it.target.reps = it.target.reps.map(r => typeof r === "number" ? r : String(r).replace(/[^\d.:]/g, "")); } };
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
@@ -1061,8 +1063,8 @@ function lastTempo(exId, tp){
 function tempoAdvice(exId){
   const L = lastTempo(exId, null); let pz = 2, note = "";
   if (L){ const rs = L.sets.map(q => num(q.r) || 0), avg = rs.reduce((a, b) => a + b, 0) / rs.length, p0 = L.tp.p || 0;
-    if (avg > 15){ pz = p0 ? Math.min(3, p0 + 1) : 2; note = p0 && p0 < 3 ? `Last tempo day was about ${Math.round(avg)} reps: add a second to the pause.` : `Last tempo day was about ${Math.round(avg)} reps: pause longer (3 s max) or try Both.`; }
-    else if (avg < 8){ pz = Math.max(1, (p0 || 2) - 1); note = `Last tempo day was under 8 reps: shorten the pause, or go back to normal reps.`; }
+    if (avg > 15){ pz = p0 ? Math.min(3, p0 + 1) : 2; note = !p0 ? `Last tempo day was about ${Math.round(avg)} reps: try Both (pause and slow lowering).` : p0 < 3 ? `Last tempo day was about ${Math.round(avg)} reps: add a second to the pause.` : `Last tempo day was about ${Math.round(avg)} reps at a 3 s pause: slow the lowering (Both).`; }
+    else if (avg < 8){ pz = Math.max(1, (p0 || 2) - 1); note = p0 ? `Last tempo day was under 8 reps: shorten the pause, or go back to normal reps.` : `Last tempo day was under 8 reps: go back to normal reps.`; }
     else pz = p0 || 2; }
   return { pz, note, last:L };
 }
@@ -1076,13 +1078,14 @@ function homeE1(ex){
 const tempoGate = (ex, cap) => { const e1 = homeE1(ex); return e1 > 0 && cap > 0 && rtfAt(e1, cap + baseOf(ex)) > 15 ? rtfAt(e1, cap + baseOf(ex)) : 0; };
 function applyTempo(it, tp){
   if (tp){
-    if (!it.pre) it.pre = { lo:it.lo, hi:it.hi, tg:it.target, r:it.sets.map(q => q.r) };
+    const t0 = it.target || {};
+    if (!it.pre) it.pre = { lo:it.lo, hi:it.hi, reps:t0.reps || [], kind:t0.kind, why:t0.why, r:it.sets.map(q => q.r) };   // only what Normal must bring back, not the weight (units, swaps)
     it.lo = 8; it.hi = 15; it.tempo = tp;
-    it.target = { ...(it.target || {}), reps:((it.target && it.target.reps) || []).map(() => ""), kind:"same", why:`Hotel tempo: ${tempoText(tp)}. Pick the reps that leave you 1–2 short of failure, about 8–15, and keep that tempo on every set.` };
+    it.target = { w:"", ...t0, reps:(t0.reps || []).map(() => ""), kind:"same", why:`Hotel tempo: ${tempoText(tp)}. Pick the reps that leave you 1–2 short of failure, about 8–15, and keep that tempo on every set.` };
     it.sets.forEach(q => { if (!q.done) q.r = ""; });
   } else {
     delete it.tempo;
-    if (it.pre){ it.lo = it.pre.lo; it.hi = it.pre.hi; it.target = it.pre.tg; it.sets.forEach((q, i) => { if (!q.done && it.pre.r[i] != null) q.r = it.pre.r[i]; }); delete it.pre; }
+    if (it.pre){ it.lo = it.pre.lo; it.hi = it.pre.hi; it.target = { w:"", ...(it.target || {}), reps:it.pre.reps, kind:it.pre.kind, why:it.pre.why }; it.sets.forEach((q, i) => { if (!q.done && it.pre.r[i] != null) q.r = it.pre.r[i]; }); delete it.pre; }
   }
 }
 function tempoRow(it, ex, xi){
@@ -4512,8 +4515,8 @@ document.addEventListener("click", e => {
       }
       if (ex.t === "time" ? !parseTime(s.r) : !num(s.r)){ showToast(ex.t==="time" ? "Enter the time first, like 0:45." : "Enter your reps first."); render(); break; }
       s.done = true; s.ts = Date.now();
-      if (state.active.away && it.tempo && ex.t !== "time") s.tp = { ...it.tempo }; else delete s.tp;   // the tempo this set was done at
-      if (state.active.away && !it.tempo && !it.tsug && ex.t !== "time" && ex.m !== "Cardio" && num(s.r) > 15){ it.tsug = true; setTimeout(() => showToast(`Over 15 reps. Try ${tempoKind(ex) === "p" ? "a pause in the stretch" : "a slow lowering"} next set (Tempo chips).`), 900); }
+      if (state.active.away && it.tempo && ex.t !== "time" && s.tag !== "W") s.tp = { ...it.tempo }; else delete s.tp;   // the tempo this set was done at
+      if (state.active.away && !it.tempo && !it.tsug && s.tag !== "W" && ex.t !== "time" && ex.m !== "Cardio" && num(s.r) > 15){ it.tsug = true; setTimeout(() => showToast(`Over 15 reps. Try ${tempoKind(ex) === "p" ? "a pause in the stretch" : "a slow lowering"} next set (Tempo chips).`), 900); }
       // rest = the gap between check-marks minus this set's own working time (about 3 s a rep, or the hold)
       if (state.active.lastDone) s.rest = Math.max(0, Math.round((s.ts - state.active.lastDone)/1000 - (ex.t === "time" ? parseTime(s.r) || 0 : 3 * (num(s.r) || 0))));
       state.active.lastDone = s.ts;

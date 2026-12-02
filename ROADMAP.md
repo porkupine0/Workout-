@@ -122,7 +122,7 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Tempo chips (Normal / Pause / Slow ↓3s / Both) on every hotel rep exercise. Each set is stamped with its tempo (`set.tp`) when ticked; the chip is the current choice (`it.tempo`).
 - Pre-selected only when `tempoGate` says your home e1RM would give more than 15 reps at the hotel weight (`rtfAt`). A stand-in with no home history starts on Normal and gets a toast after a set over 15 reps.
 - Tempo items show an 8–15 rep range with no target; Normal restores the 12–30 range. The next tempo day shows the last tempo sets and adds a second of pause above 15 reps (3 s max) or shortens it under 8 (`tempoAdvice`).
-- **Invariant:** a tempo set is read only by `lastTempo`. `lastPerf`, `exposuresRaw`, `prHistory`, `itemPRs`, the set PR badge and the `exHistory` e1RM skip it (tests cover it).
+- **Invariant:** a tempo set is read only by `lastTempo`. `lastPerf`, `exposuresRaw`, `prHistory`, `itemPRs`, the set PR badge and the `exHistory` e1RM skip it, and `lastTempo` reads hotel sessions only, so a home Friday between hotel days never mixes in (tests cover it). Tempo values are cleaned on load and import, and `it.pre` keeps only what Normal must restore, never the weight.
 - Not chosen on trip plan items (the plan rebuilds), only when the workout starts.
 
 **Known limits / next:**
