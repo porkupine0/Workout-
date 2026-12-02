@@ -94,7 +94,7 @@ These come from search-result summaries. The journal hosts were blocked when thi
 
 ---
 
-## Tempo sets for hotel workouts (planned, not started; advisor-reviewed)
+## Tempo sets for hotel workouts (built, hotel only)
 
 **Why:** with 50 lb dumbbells, a lift you do heavy at home turns into 20–30 reps. Slower reps (a pause in the stretch, a lengthened negative) make a light weight hard in 8–15 reps, and the user wants to record that.
 
@@ -117,3 +117,15 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 6. **Bounds:** pause 1–3 s, negative 3–4 s, whole rep well under 10 s.
 7. **UI:** the chip row on the hotel exercise card, tempo in set history. "Normal" keeps the 12–30 reps behaviour.
 8. **Tests:** home targets and home PRs unchanged after tempo and capped hotel sessions (including a record that a hotel set would have blocked); hotel day after a home Friday still compares with the last hotel day; no e1RM point from a tempo set; backup round-trip with and without `tempo`.
+
+### As built
+- Tempo chips (Normal / Pause / Slow ↓3s / Both) on every hotel rep exercise. Each set is stamped with its tempo (`set.tp`) when ticked; the chip is the current choice (`it.tempo`).
+- Pre-selected only when `tempoGate` says your home e1RM would give more than 15 reps at the hotel weight (`rtfAt`). A stand-in with no home history starts on Normal and gets a toast after a set over 15 reps.
+- Tempo items show an 8–15 rep range with no target; Normal restores the 12–30 range. The next tempo day shows the last tempo sets and adds a second of pause above 15 reps (3 s max) or shortens it under 8 (`tempoAdvice`).
+- **Invariant:** a tempo set is read only by `lastTempo`. `lastPerf`, `exposuresRaw`, `prHistory`, `itemPRs`, the set PR badge and the `exHistory` e1RM skip it (tests cover it).
+- Not chosen on trip plan items (the plan rebuilds), only when the workout starts.
+
+**Known limits / next:**
+- Wind-down or build-up use of tempo (deloads) was not researched. Nothing found supports tempo for a whole block, as a regular home habit, or as a lighter last set (drop sets match straight sets, Coleman 2022, Sødal 2023; past-failure partials rest on two small calf studies).
+- Pause length is 1–3 s, lowering fixed at 3 s; there's no control for 4 s.
+- Tempo at home is not built: fewer reps at the same weight would look like a regression to the progression engine.
