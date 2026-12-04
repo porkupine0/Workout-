@@ -2752,10 +2752,10 @@ function applyRestPref(){
     else { if (it.restStd != null && it.rest === REST_SHORT[klass(x)]){ it.rest = it.restStd; n++; } delete it.restStd; } }));
   return n;
 }
-function restHint(){
+function restHint(first){
   const g = state.goals;
   return (g.restPref === "short" ? `About 1½ min on main lifts, 75 s on other compounds, 60 s on isolation${g.goal === "strength" ? " (main lifts keep 3 min for strength)" : ""}. Reps drop a little more set to set; that's expected.` : "About 2½ min on main lifts, 2 min on other compounds, 75 s on isolation.")
-    + " Switching to Shorter trims longer rests in your workout days; switching back restores them." + (g.sex === "f" ? " Small one-session studies suggest women recover faster between sets, so shorter rests tend to cost them less." : "");
+    + (first ? "" : " Switching to Shorter trims longer rests in your workout days; switching back restores them.") + (g.sex === "f" ? " Small one-session studies suggest women recover faster between sets, so shorter rests tend to cost them less." : "");
 }
 function goalsBody(){
   const g = state.goals;
@@ -3126,7 +3126,10 @@ const ISO_ANGLES = new Set(["armfront","armback","fly","lat","rear","front","leg
 const ARM_FRONT = /Preacher|Spider|Concentration|Machine Curl|High Cable Curl|Scott/, ARM_BACK = /Incline (Dumbbell |Hammer )?Curl|Bayesian|Drag Curl|Behind-the-Back/;
 function angleOf(ex){ const p = patternOf(ex); if (ex.m === "Biceps" && (p === "curl" || p === "hammer")){ const a = labelOf(ex).arm; return a === "front" ? "armfront" : a === "back" ? "armback" : p; } if (ex.m === "Triceps") return /Overhead|Katana/.test(ex.n) ? "over" : p === "tri" ? "tri" : "press"; return p; }
 const stable = ex => ["MA","CA","SM"].includes(ex.e) || /Chest-Supported|Seated|Preacher|Machine/.test(ex.n);
-const restFor = ex => { const k = klass(ex); return state.goals.goal === "strength" && k === "heavy" ? 180 : shortRest() ? REST_SHORT[k] : DEFAULTS[k].rest; };
+const restStdFor = ex => { const k = klass(ex); return state.goals.goal === "strength" && k === "heavy" ? 180 : DEFAULTS[k].rest; };
+const restFor = ex => { const k = klass(ex), r = restStdFor(ex); return shortRest() && !(state.goals.goal === "strength" && k === "heavy") ? Math.min(r, REST_SHORT[k]) : r; };
+// a new day item's rest; on Shorter it also remembers the Standard one, so switching back restores it
+const restItem = ex => { const r = restFor(ex), st = restStdFor(ex); return st > r ? { rest:r, restStd:st } : { rest:r }; };
 function usedIn(days){ const s = new Set(); (days || []).forEach(d => d.items.forEach(it => s.add(it.ex))); return s; }
 const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const bareName = id => exById(id).n.toLowerCase().replace(/^(single-(arm|leg)|alternating)\s+/, "");
@@ -3342,7 +3345,7 @@ function planNext(opt){
   // 8. supersets and time. Pairs whose partners work the same muscles are split up. Then, as you asked, exercises are paired
   // (never a big main lift, never two that share a muscle) to save time or as much as possible, and if a day still runs
   // long, isolation sets for muscles that aren't a priority are trimmed.
-  const X = s => exById(s.cands[0].id), rows = d => d.items.map(s => ({ x:X(s), sets:s.sets, rest:restFor(X(s)), ss:s.ss }));
+  const X = s => exById(s.cands[0].id), rows = d => d.items.map(s => ({ x:X(s), sets:s.sets, rest:(newbie ? restStdFor : restFor)(X(s)), ss:s.ss }));   // new lifters: shorter rests finish sooner, not with more sets
   const est = d => estTime(rows(d)), cap = g.minutes, pref = g.ssPref || "time";
   const canPair = s => { const x = X(s); return x.t !== "time" && klass(x) !== "heavy" && LIFT_MUSCLES.includes(x.m); };
   const pairCost = (a, b) => overlapOf(X(a), X(b)).v + overlapOf(X(b), X(a)).v * .5;
@@ -3432,7 +3435,7 @@ function firstPlanTop(P){
         ${P.split ? `<p class="hint">${esc(P.split)}.</p>` : ""}</div>
       <div class="gfield"><span class="gl">Workout length</span>${chips("minutes", MIN_OPTS)}</div>
       <div class="gfield"><span class="gl">Supersets</span>${chips("ssPref", SS_PREF)}<p class="hint">Two exercises for different muscles back to back, then one rest. Saves time; growth is about the same.</p></div>
-      <div class="gfield"><span class="gl">Rest between sets</span>${chips("restPref", REST_PREF)}<p class="hint">${restHint()}</p></div></div>
+      <div class="gfield"><span class="gl">Rest between sets</span>${chips("restPref", REST_PREF)}<p class="hint">${restHint(true)}</p></div></div>
     <div class="panel"><h3>How it starts</h3>
       <div class="row"><span class="grow"><b>Start with a learning week</b><br><span class="hint">One set fewer and lighter effort while you learn the exercises and find your weights. Recommended.</span></span><button class="chip" data-act="rvIntro" id="rvIntro" aria-pressed="${review.intro}">${review.intro ? "On" : "Off"}</button></div>
       <p class="hint">Rep ranges: ${esc(P.scheme.name)}. Main lifts ${P.scheme.heavy.join("–")}, other compounds ${P.scheme.comp.join("–")}, isolation ${P.scheme.iso.join("–")}. The plan refreshes after ${review.weeks} weeks.</p>
@@ -3518,7 +3521,7 @@ function startNextBlock(){
   const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan, first = !!review.first;
   if (!first) archiveBlock(now); else state.goals.split = "keep";   // the chosen layout is now the days; later reviews keep them unless asked
   if (ai && ai.roadmap && ai.roadmap.length) state.roadmap = { made:now, steps:ai.roadmap };
-  state.days = ai ? ai.days.map(d => ({ id:uid(), name:d.name, ...(d.when ? { when:d.when } : {}), items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi, rest:it.rest, ss:!!it.ss })) })) : P.days.map((d, di) => ({ id:uid(), name:d.name, items:d.items.map((s, xi) => { const c = pickFor(di, xi), x = exById(c.id); return { ex:c.id, sets:s.sets, lo:x.t === "time" ? (s.lo0 || 30) : s.lo, hi:x.t === "time" ? (s.hi0 || 60) : s.hi, rest:restFor(x), ss:!!s.ss }; }) }));
+  state.days = ai ? ai.days.map(d => ({ id:uid(), name:d.name, ...(d.when ? { when:d.when } : {}), items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi, rest:it.rest, ss:!!it.ss })) })) : P.days.map((d, di) => ({ id:uid(), name:d.name, items:d.items.map((s, xi) => { const c = pickFor(di, xi), x = exById(c.id); return { ex:c.id, sets:s.sets, lo:x.t === "time" ? (s.lo0 || 30) : s.lo, hi:x.t === "time" ? (s.hi0 || 60) : s.hi, ...restItem(x), ss:!!s.ss }; }) }));
   if (shortRest()) applyRestPref();
   state.block = { id:uid(), n:first ? old.n + (blockSessions(old).length ? 1 : 0) : old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
   review = null; save(); render(); window.scrollTo(0,0);
@@ -4338,7 +4341,7 @@ function aiPanel(){
 }
 
 // ---------- actions ----------
-function newItem(exId){ const ex = exById(exId); return { ex:exId, ...DEFAULTS[klass(ex)] }; }
+function newItem(exId){ const ex = exById(exId); return { ex:exId, ...DEFAULTS[klass(ex)], ...(shortRest() ? restItem(ex) : {}) }; }
 // A workout item with today's target filled in. In a learning week each exercise gets one set fewer.
 function buildSessionItem(tpl, ctx, exactSets){
   ctx = ctx || sessionCtx(state.active ? state.active.dayId : null);

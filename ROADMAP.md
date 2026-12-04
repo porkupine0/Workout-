@@ -178,4 +178,8 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 
 **Checked:** Standard plans identical to before. A 10-week rep-loss simulation (2–3 reps lost a set on Shorter vs 1.5 on Standard) gives no extra resets, swaps or step-back boxes; weight moves up later, because later sets must stay within a rep of the range.
 
-**Known limits:** a superset round rests the second exercise's rest (the time estimate assumes 75% of the longer one). With "Only to save time", Shorter means fewer supersets, since days already fit.
+**Known limits:**
+- A superset round rests the second exercise's rest (bench + row 120 s on Standard; the time estimate assumes 75% of the longer one).
+- With "Only to save time", Shorter means fewer supersets, since days already fit.
+- New lifters' plans are trimmed to time with Standard rests, so Shorter finishes sooner instead of adding sets (at most 1 extra set a day from the shorter moves between exercises).
+- Saved workouts aren't trimmed. Changing goal from strength to another goal while on Shorter leaves main lifts at their long rest until Shorter is switched off and on.

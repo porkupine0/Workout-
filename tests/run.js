@@ -146,6 +146,18 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     await restoreFrom(JSON.stringify({ ...JSON.parse(raw), goals:{ ...JSON.parse(raw).goals, restPref:undefined } }), 'train'); const oldSave = state.goals.restPref;
     await restoreFrom(raw, 'train'); const trip = state.goals.restPref + ' ' + state.days[0].items.map(i => i.rest + '/' + (i.restStd || '')).join(',');
     state = JSON.parse(old); render(); return { std, short, strHeavy, capped, back, oldSave, trip }; });
+  // Shorter: a template or a first-run plan made on Shorter goes back to Standard rests when switched
+  const rp2 = await p.evaluate(async () => { const old = JSON.stringify(state), click = (k, v) => { const b = document.createElement('button'); b.dataset.act = 'goal'; b.dataset.k = k; b.dataset.v = v; document.body.appendChild(b); b.click(); b.remove(); };
+    const tr = () => state.days.flatMap(d => d.items.map(i => i.rest)), noConfirm = window.confirmThen; window.confirmThen = (k, f) => f();
+    state.sessions = []; state.days = []; state.goals.goal = 'muscle'; state.goals.restPref = 'short'; review = null; summary = null; render();
+    const tb = document.createElement('button'); tb.dataset.act = 'tpl'; tb.dataset.v = 'fb'; document.body.appendChild(tb); tb.click(); tb.remove();
+    const tplOrig = TEMPLATES.fb.days.flatMap(d => d.items.map(i => i.rest)), onShort = tr(), mem = state.days.flatMap(d => d.items.map(i => i.restStd || i.rest));
+    click('restPref', 'std'); const tplBack = tr();
+    state.days = []; state.goals.restPref = 'short'; state.goals.split = 'full'; render(); document.getElementById('planFirst').click(); document.getElementById('rvStart').click();
+    const planShort = tr(); click('restPref', 'std'); const planBack = state.days.flatMap(d => d.items.map(i => i.rest === restFor(exById(i.ex)))).every(Boolean);
+    window.confirmThen = noConfirm; state = JSON.parse(old); review = null; render();
+    return { maxShort:Math.max(...onShort), memOk:mem.join() === tplOrig.join(), tplBack:tplBack.join() === tplOrig.join(), planMax:Math.max(...planShort), planBack }; });
+  ok(rp2.maxShort <= 90 && rp2.memOk && rp2.tplBack && rp2.planMax <= 90 && rp2.planBack, 'Shorter: templates and first-run plans are trimmed and go back exactly', JSON.stringify(rp2));
   ok(rp.std.join() === '150,120,75' && rp.short.join() === '90,75,60' && rp.strHeavy === 180 && rp.capped.join() === '90/150,75/90,45/' && rp.back.join() === '150/,70/,45/'
     && rp.oldSave === 'std' && rp.trip === 'short 90/150,70/,45/', 'shorter rests: values, cap and restore, hand edits kept, old saves Standard, backup round-trip', JSON.stringify(rp));
   // hostile backup: nothing in it can run
