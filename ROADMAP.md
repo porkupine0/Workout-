@@ -148,7 +148,7 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 
 ---
 
-## First-run "Plan it for me" (in progress)
+## First-run "Plan it for me" (built)
 
 **Why:** friends opening the app get a long goals form and a fixed template that ignores equipment, experience and time (Dumbbells only still gets barbell squats; a new lifter gets deadlifts for 3–5). The smart planner (`planNext`) respects all of that but only runs at a block review, and as a first block for a new lifter it picked good mornings 5×5–8 and turned day C's squat and press into leg extensions and flies (step 6, angle coverage).
 
@@ -158,3 +158,11 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 3. **First-run screen.** "Plan it for me": goal, experience, where you train (pull-up bar / dip station tick boxes for Dumbbells only and Bodyweight), days a week and workout length. Builds the first block with the planner and shows it; no block archived, block number stays 1.
 
 **Tests:** property matrix over equipment × experience × days × seeds: equipment and gear respected, no exercise twice in a week, each full-body day has a lower compound + push + pull, minutes within the setting, beginners ≤4 sets and the layout's exercise count.
+
+**As built:** the Train tab's empty state leads with "Plan it for me". The screen asks goal, experience, where you train (pull-up bar and dip station chips for anything but a full gym), days a week (2–6), layout (full body, upper/lower, push/pull/legs, pick for me) and workout length, and the plan below updates live. "Start my plan" makes the days and keeps block 1 with the learning week on; nothing is archived.
+
+**Known limits:**
+- The layout chip is a preference: the planner overrides it when the days don't fit (full body at 4 days becomes upper/lower), and the line under the chips shows what you'll get.
+- Beginners can still get supersets when time is short (45 min, or 60 min on 2 days).
+- Bodyweight-only plans still pick Banded Good Morning or Cossack Squat when nothing easier fits, and bodyweight rep ranges follow the goal's scheme.
+- "Dumbbells only" allows bands, as it did before.

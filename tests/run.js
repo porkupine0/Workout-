@@ -90,6 +90,19 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.sessions = old.s; state.days = old.d; state.block = old.b; state.blocks = old.bl; state.goals = JSON.parse(old.g); return { fails, sch }; });
   ok(!pm.fails.length, 'first plan: kit, no repeats, legs + push + pull every full-body day, new lifters at most 4 sets', pm.fails.join('; '));
   ok(pm.sch === 0, 'first plan for muscle starts on moderate reps', String(pm.sch));
+  // first-run screen: Plan it for me builds the days, keeps block 1 with the learning week, archives nothing, honours the kit
+  const fs1 = await p.evaluate(() => { const old = JSON.stringify(state), click = id => { document.getElementById(id).click(); };
+    state.sessions = []; state.blocks = []; state.days = []; state.block = { id:'b', n:1, start:Date.now(), weeks:6, auto:true, intro:false, scheme:0 };
+    Object.assign(state.goals, { split:'keep', noGear:[], where:'full', exp:'mid' }); review = null; summary = null; state.tab = 'train'; render();
+    const card = !!document.getElementById('planFirst'); click('planFirst');
+    const split0 = state.goals.split; click('g-exp-new'); click('g-where-db'); click('gg-pullbar'); click('rvd-3');
+    const shown = document.getElementById('rvStart').innerText; click('rvStart');
+    const names = state.days.flatMap(d => d.items.map(i => exById(i.ex)));
+    const r = { card, split0, shown, n:state.block.n, intro:state.block.intro, weeks:state.block.weeks, blocks:state.blocks.length, days:state.days.length, review:review === null,
+      bar:names.filter(x => !gearOK(x)).map(x => x.n), kit:names.filter(x => !WHERE_EQ.db.split(' ').includes(x.e)).map(x => x.n), sets:Math.max(...state.days.flatMap(d => d.items.map(i => i.sets))) };
+    state = JSON.parse(old); review = null; render(); return r; });
+  ok(fs1.card && fs1.split0 === 'full' && fs1.shown === 'Start my plan' && fs1.n === 1 && fs1.intro && fs1.weeks === 10 && fs1.blocks === 0 && fs1.days === 3 && fs1.review
+    && !fs1.bar.length && !fs1.kit.length && fs1.sets <= 4, 'first-run Plan it for me: block 1, learning week, nothing archived, dumbbells and no pull-up bar respected', JSON.stringify(fs1));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
   const bounce = await p.evaluate(() => {
     const F = n => lib().find(e => e.n === n).id, W = 7*864e5, ex = exById(F('Chest-Supported Dumbbell Row')); let e1 = 100 * (1 + 13/30), boxes = 0, ws = [];

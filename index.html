@@ -2400,9 +2400,10 @@ function trainView(){
   if (state.active) return sessionView();
   if (review) return reviewView();
   if (!state.days.length){
-    return (calOffer ? calOfferView() : "") + moveInCard() + `<div class="panel"><h2>Let's build your program</h2><p class="hint">Set up 3 to 5 workout days. Start from a template, or build your own from about 290 exercises.</p>
+    return (calOffer ? calOfferView() : "") + moveInCard() + `<div class="panel"><h2>Let's build your program</h2><p class="hint">Answer a few questions and the app plans your workout days for you, or start from a template or build your own from about 290 exercises.</p>
       <p class="hint" style="font-size:0.735rem">Iron Log gives general training and nutrition guidance, not medical advice. Check with a doctor before starting if you have a health condition or injury, and stop any exercise that causes sharp pain.</p>
-      <button class="primary" data-act="tab" data-v="program" id="goProgram">Set up my workout days</button></div>` + quickStart();
+      <button class="primary" data-act="planFirst" id="planFirst">Plan it for me</button>
+      <button class="ghost" data-act="tab" data-v="program" id="goProgram">I'll pick a template or build my own</button></div>` + quickStart();
   }
   const nx = upNextIdx();
   const cards = state.days.map((d,i) => {
@@ -3380,6 +3381,31 @@ function openReview(){
   review = { days:state.days.length, weeks:b.auto ? REC_WEEKS[state.goals.exp] : b.weeks, intro:true, seed:0, pick:{}, draft:null, goals:true };
   summary = null; state.tab = "train";
 }
+// First run: no days, no history. The planner builds a first block from the goals; nothing is archived.
+function openFirstPlan(){
+  const g = state.goals;
+  if (g.split === "keep") g.split = "full";
+  review = { days:3, weeks:REC_WEEKS[g.exp], intro:true, seed:0, pick:{}, draft:null, goals:false, first:true };
+  summary = null; state.tab = "train";
+}
+function firstPlanTop(P){
+  const g = state.goals, chips = (k, map) => `<div class="chips">${Object.entries(map).map(([v, l]) => `<button class="chip" data-act="goal" data-k="${k}" data-v="${v}" id="g-${k}-${v}" aria-pressed="${String(g[k])===v}">${l}</button>`).join("")}</div>`;
+  const home = g.where !== "full", gear = [["pullbar","Pull-up bar"],["dips","Dip station"]];
+  return `<div class="panel"><div class="row"><div class="grow"><span class="eyebrow">Plan it for me</span><h2>Your first program</h2></div><button class="small ghost" data-act="rvClose" id="rvClose">Back</button></div>
+      <p class="hint">A few questions, then the plan updates below. You can change any of it later in the Program tab.</p>
+      <div class="gfield"><span class="gl">Main goal</span>${chips("goal", GOALS)}</div>
+      <div class="gfield"><span class="gl">How long you've trained consistently</span>${chips("exp", EXPS)}</div>
+      <div class="gfield"><span class="gl">Where you train</span>${chips("where", WHERES)}
+        ${home ? `<div class="chips" style="margin-top:6px">${gear.map(([k, l]) => `<button class="chip" data-act="gear" data-v="${k}" id="gg-${k}" aria-pressed="${!g.noGear.includes(k)}">${l}</button>`).join("")}</div><p class="hint">Untick what you don't have.</p>` : ""}</div>
+      <div class="gfield"><span class="gl">Days a week</span><div class="chips">${[2,3,4,5,6].map(n => `<button class="chip" data-act="rvDays" data-v="${n}" id="rvd-${n}" aria-pressed="${review.days===n}">${n}</button>`).join("")}</div></div>
+      <div class="gfield"><span class="gl">Layout</span>${chips("split", { full:"Full body", ul:"Upper / lower", ppl:"Push / pull / legs", auto:"Pick for me" })}
+        ${P.split ? `<p class="hint">${esc(P.split)}.</p>` : ""}</div>
+      <div class="gfield"><span class="gl">Workout length</span>${chips("minutes", MIN_OPTS)}</div></div>
+    <div class="panel"><h3>How it starts</h3>
+      <div class="row"><span class="grow"><b>Start with a learning week</b><br><span class="hint">One set fewer and lighter effort while you learn the exercises and find your weights. Recommended.</span></span><button class="chip" data-act="rvIntro" id="rvIntro" aria-pressed="${review.intro}">${review.intro ? "On" : "Off"}</button></div>
+      <p class="hint">Rep ranges: ${esc(P.scheme.name)}. Main lifts ${P.scheme.heavy.join("–")}, other compounds ${P.scheme.comp.join("–")}, isolation ${P.scheme.iso.join("–")}. The plan refreshes after ${review.weeks} weeks.</p>
+      <p class="hint">No weights to fill in. On each lift's first day the app tells you how to find a starting weight, then builds from what you log.</p></div>`;
+}
 function pickFor(di, xi){
   const s = review.draft.days[di].items[xi], p = review.pick[di + "-" + xi];
   if (p === "keep") return { id:s.old, why:"Kept from your last block." };
@@ -3388,7 +3414,7 @@ function pickFor(di, xi){
 }
 function reviewView(){
   const b = state.block, g = state.goals;
-  if (!review.draft) review.draft = planNext({ days:review.days, seed:review.seed });
+  if (!review.draft) review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first });
   const P = review.draft, A = P.A, ai = review.ai, useAi = !!(ai && ai.plan && ai.use);
   const tracked = A.ex.filter(r => r.n >= 2 && LIFT_MUSCLES.includes(r.m));
   const strong = tracked.filter(r => (r.trend === "up" || r.trend === "steady") && !r.stuck).sort((x, y) => y.ch - x.ch);
@@ -3411,6 +3437,8 @@ function reviewView(){
         ${s.added ? `<p class="why" style="color:var(--good);font-weight:700">➕ ${esc(s.added)}</p>` : ""}${ssNext ? `<span class="sslabel">🔗 Superset with ${esc(exById(pickFor(di, xi+1).id).n)}</span>${(w => w ? `<p class="why" style="color:var(--bad)">⚠️ ${esc(w)}</p>` : "")(ssWarnText(x, exById(pickFor(di, xi+1).id)))}` : ""}
         ${c.why ? `<p class="why">${esc(c.why)}</p>` : ""}
         <div class="btnrow"><button class="small ghost" data-act="rvAlt" data-d="${di}" data-x="${xi}" id="rva-${di}-${xi}" ${s.cands.length < 2 ? "disabled" : ""}>⇄ Another option</button>${s.old && s.old !== c.id ? `<button class="small ghost" data-act="rvKeep" data-d="${di}" data-x="${xi}" id="rvk-${di}-${xi}">Keep ${esc(exById(s.old).n)}</button>` : ""}</div></div>`; }).join("")}</div>`).join("");
+  if (review.first) return firstPlanTop(P) + `<h2>Your plan</h2><p class="hint" style="margin-top:-8px">Tap “Another option” to see the next best pick for any exercise.</p>${dayCards}
+    <button class="primary" data-act="rvStart" id="rvStart">Start my plan</button>`;
   return `<div class="panel"><div class="row"><div class="grow"><span class="eyebrow">Block ${b.n} review</span><h2>${new Date(b.start).toLocaleDateString(undefined,{month:"short",day:"numeric"})} – today</h2></div><button class="small ghost" data-act="rvClose" id="rvClose">Back</button></div>
       <div class="tiles"><div class="tile"><div class="v num">${A.S.length}</div><div class="l">workouts in ${plural(A.weeks, "week")}</div></div><div class="tile"><div class="v num">${Math.round(A.adherence * 100)}%</div><div class="l">of planned workouts</div></div>
         <div class="tile"><div class="v num">${strong.length}</div><div class="l">lifts got stronger</div></div><div class="tile"><div class="v num">${weak.length}</div><div class="l">stalled or slipped</div></div></div>
@@ -3455,13 +3483,13 @@ function archiveBlock(end){
     days:state.days.map(d => ({ name:d.name, items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi })) })) });
 }
 function startNextBlock(){
-  const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan;
-  archiveBlock(now);
+  const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan, first = !!review.first;
+  if (!first) archiveBlock(now);
   if (ai && ai.roadmap && ai.roadmap.length) state.roadmap = { made:now, steps:ai.roadmap };
   state.days = ai ? ai.days.map(d => ({ id:uid(), name:d.name, ...(d.when ? { when:d.when } : {}), items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi, rest:it.rest, ss:!!it.ss })) })) : P.days.map((d, di) => ({ id:uid(), name:d.name, items:d.items.map((s, xi) => { const c = pickFor(di, xi), x = exById(c.id); return { ex:c.id, sets:s.sets, lo:x.t === "time" ? (s.lo0 || 30) : s.lo, hi:x.t === "time" ? (s.hi0 || 60) : s.hi, rest:restFor(x), ss:!!s.ss }; }) }));
-  state.block = { id:uid(), n:old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
+  state.block = { id:uid(), n:first ? old.n : old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
   review = null; save(); render(); window.scrollTo(0,0);
-  showToast(`Block ${state.block.n} is ready.${state.block.intro ? " Week 1 is your learning week." : ""}`);
+  showToast(`${first ? "Your plan" : "Block " + state.block.n} is ready.${state.block.intro ? " Week 1 is your learning week." : ""}`);
 }
 
 // ---------- Claude: ask the coach, plan the next block, log from a photo ----------
@@ -3932,7 +3960,7 @@ function horizonText(){
   return out.join(" ");
 }
 function blockContent(){
-  const P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed })), A = P.A, b = state.block, g = state.goals, sch = P.scheme;
+  const P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first })), A = P.A, b = state.block, g = state.goals, sch = P.scheme;
   const mus = LIFT_MUSCLES.filter(m => A.mus[m]).map(m => `${m} ${A.mus[m].perWeek.toFixed(1)} a week (${TREND[A.mus[m].trend].toLowerCase()})`).join("; ");
   const tgt = LIFT_MUSCLES.filter(m => P.plan[m] && P.plan[m].target != null).map(m => `${m} ~${P.plan[m].target}${P.plan[m].prio ? " (priority)" : ""}`).join(", ");
   const mins = A.S.length ? Math.round(avg(A.S.map(x => (x.end - x.start) / 60000))) : 0;
@@ -3967,7 +3995,7 @@ function toPlan(res){
 }
 // The app's own check of a plan: time, balance, frequency, superset overlap, library names. Hard problems go back to Claude.
 function checkPlan(plan){
-  const g = state.goals, P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed })), hard = [], soft = [];
+  const g = state.goals, P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first })), hard = [], soft = [];
   if (plan.days.length !== review.days) hard.push(`The plan has ${plan.days.length} days. It needs exactly ${review.days}.`);
   plan.days.forEach(d => {
     d.mins = estMins(d.items);
@@ -4691,6 +4719,7 @@ document.addEventListener("click", e => {
     case "bShift": state.block.start = Math.min(startOfDay(Date.now()), state.block.start + (+b.dataset.v) * dayMs); save(); render(); break;
     case "bMore": state.block.weeks = Math.min(16, state.block.weeks + 1); state.block.auto = false; state.block.ext = (state.block.ext || 0) + 1; save(); render(); showToast("One more week. You'll be asked again after it."); break;
     case "openReview": openReview(); render(); window.scrollTo(0,0); break;
+    case "planFirst": openFirstPlan(); save(); render(); window.scrollTo(0,0); break;
     case "rvClose": review = null; render(); window.scrollTo(0,0); break;
     case "rvGoals": review.goals = !review.goals; render(); break;
     case "rvDays": review.days = +b.dataset.v; review.draft = null; review.pick = {}; review.ai = null; render(); break;
