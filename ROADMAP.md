@@ -159,10 +159,11 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 
 **Tests:** property matrix over equipment × experience × days × seeds: equipment and gear respected, no exercise twice in a week, each full-body day has a lower compound + push + pull, minutes within the setting, beginners ≤4 sets and the layout's exercise count.
 
-**As built:** the Train tab's empty state leads with "Plan it for me". The screen asks goal, experience, where you train (pull-up bar and dip station chips for anything but a full gym), days a week (2–6), layout (full body, upper/lower, push/pull/legs, pick for me) and workout length, and the plan below updates live. "Start my plan" makes the days and keeps block 1 with the learning week on; nothing is archived.
+**As built:** the Train tab's empty state leads with "Plan it for me". The screen asks goal, experience, where you train (chips for each piece of equipment that matters for that kind of gym; until you tick anything, dumbbells-only and bodyweight assume none, a home gym assumes only a pull-up bar, a full gym has a collapsed list with everything on), days a week (2–6), layout (full body, upper/lower, push/pull/legs, pick for me) and workout length, and the plan below updates live. "Start my plan" makes the days and keeps block 1 with the learning week on; nothing is archived.
 
 **Known limits:**
 - The layout chip is a preference: the planner overrides it when the days don't fit (full body at 4 days becomes upper/lower), and the line under the chips shows what you'll get.
 - Beginners can still get supersets when time is short (45 min, or 60 min on 2 days).
 - Bodyweight-only plans still pick Banded Good Morning or Cossack Squat when nothing easier fits, and bodyweight rep ranges follow the goal's scheme.
-- "Dumbbells only" allows bands, as it did before.
+- "Dumbbells only" also allows bands, kettlebells, a stability ball, an ab wheel and a bench, as it did before.
+- A full gym assumes every machine (pendulum squat, landmine, etc.) unless the person opens the equipment list.

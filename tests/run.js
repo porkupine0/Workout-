@@ -95,14 +95,15 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.sessions = []; state.blocks = []; state.days = []; state.block = { id:'b', n:1, start:Date.now(), weeks:6, auto:true, intro:false, scheme:0 };
     Object.assign(state.goals, { split:'keep', noGear:[], where:'full', exp:'mid' }); review = null; summary = null; state.tab = 'train'; render();
     const card = !!document.getElementById('planFirst'); click('planFirst');
-    const split0 = state.goals.split; click('g-exp-new'); click('g-where-db'); click('gg-pullbar'); click('rvd-3');
+    const split0 = state.goals.split; click('g-exp-new'); click('g-where-db'); const chipsDb = [...document.querySelectorAll('[id^="gg-"]')].map(e => e.id.slice(3) + ':' + e.getAttribute('aria-pressed')).join(','); click('rvd-3');
     const shown = document.getElementById('rvStart').innerText; click('rvStart');
     const names = state.days.flatMap(d => d.items.map(i => exById(i.ex)));
     const r = { card, split0, shown, n:state.block.n, intro:state.block.intro, weeks:state.block.weeks, blocks:state.blocks.length, days:state.days.length, review:review === null,
-      bar:names.filter(x => !gearOK(x)).map(x => x.n), kit:names.filter(x => !WHERE_EQ.db.split(' ').includes(x.e)).map(x => x.n), sets:Math.max(...state.days.flatMap(d => d.items.map(i => i.sets))) };
+      chipsDb, bar:names.filter(x => labelOf(x).gear.length).map(x => x.n), kit:names.filter(x => !WHERE_EQ.db.split(' ').includes(x.e)).map(x => x.n), sets:Math.max(...state.days.flatMap(d => d.items.map(i => i.sets))) };
+    state.days = []; render(); click('planFirst'); r.reopened = !!review; state.days = [{ id:'t', name:'T', items:[] }]; render(); r.stale = review === null;
     state = JSON.parse(old); review = null; render(); return r; });
   ok(fs1.card && fs1.split0 === 'full' && fs1.shown === 'Start my plan' && fs1.n === 1 && fs1.intro && fs1.weeks === 10 && fs1.blocks === 0 && fs1.days === 3 && fs1.review
-    && !fs1.bar.length && !fs1.kit.length && fs1.sets <= 4, 'first-run Plan it for me: block 1, learning week, nothing archived, dumbbells and no pull-up bar respected', JSON.stringify(fs1));
+    && !fs1.bar.length && !fs1.kit.length && fs1.sets <= 4 && /pullbar:false/.test(fs1.chipsDb) && !/:true/.test(fs1.chipsDb) && fs1.reopened && fs1.stale, 'first-run Plan it for me: block 1, learning week, nothing archived, dumbbells only assumes no extra gear, a template made meanwhile closes the screen', JSON.stringify(fs1));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
   const bounce = await p.evaluate(() => {
     const F = n => lib().find(e => e.n === n).id, W = 7*864e5, ex = exById(F('Chest-Supported Dumbbell Row')); let e1 = 100 * (1 + 13/30), boxes = 0, ws = [];
