@@ -551,7 +551,7 @@ const GEAR = [["hack","Hack squat",/Hack Squat/],["pendulum","Pendulum squat",/P
   ["abduct","Hip abduction machine",/Abduction Machine|Adduction Machine/],["preacher","Preacher bench",/Preacher/],["latmach","Lateral raise machine",/Machine Lateral Raise/],
   ["pecdeck","Pec deck / rear-delt machine",/Pec Deck|Reverse Pec|Machine Rear Delt|Machine Fly/],["assist","Assisted pull-up / dip machine",/^Assisted (Pull-Up|Dip|Chin)/],
   ["backext","Back extension / GHD",/Glute-Ham|Back Extension|Hyperextension|Reverse Hyper/],["calfmach","Calf raise machines",/Seated Calf Raise|Donkey Calf|Standing Calf Raise$/],
-  ["landmine","Landmine",/Landmine/],["trapbar","Trap bar",/Trap Bar/],["dips","Dip station",/Parallel Bar Dip|^Triceps Dip|^Dip/],["pullbar","Pull-up bar",/^(?!Assisted ).*(Pull-Up|Chin-Up|Hanging|Dead Hang|Toes to Bar)/]];
+  ["landmine","Landmine",/Landmine/],["trapbar","Trap bar",/Trap Bar/],["dips","Dip station",/Parallel Bar Dip|^Triceps Dip|^Chest Dip|^Weighted Dip|^Dip/],["pullbar","Pull-up bar",/^(?!Assisted ).*(Pull-Up|Chin-Up|Hanging|Dead Hang|Toes to Bar)/]];
 const gearOK = x => { const n = state.goals.noGear || []; return !n.length || !labelOf(x).gear.some(k => n.includes(k)); };
 // One side at a time: named single-arm/leg moves, plus anything you switch on yourself (like Bayesian curls one arm at a time)
 const UNI_RE = /Single-Arm|Single-Leg|One-Arm|One-Leg|Bulgarian|Split Squat|Lunge|Step-Up|Pistol|Cossack|Skater|Shrimp|Suitcase|Copenhagen|Side Plank|Kickstand|B-Stance|Lean-Away|Concentration Curl|Cable Lateral Raise|Glute Kickback|Cable Kickback|Cable Hip Abduction|^Dumbbell Row$|Meadows Row|Kroc Row/;
@@ -640,6 +640,8 @@ const PRIME = idSet("Barbell Bench Press,Incline Barbell Bench Press,Dumbbell Be
   + "Wrist Curl,Reverse Wrist Curl,Reverse Curl,Farmer's Carry,Dead Hang");
 // Low-value or awkward picks for a gym plan: only used when nothing better fits
 const NICHE = idSet("Svend Press,Squeeze Press,Superman,Bench Dip,Upright Row,Cable Upright Row,Dumbbell Upright Row,Behind-the-Back Shrug,Tate Press,21s,Drag Curl,Waiter Curl,Pinwheel Curl,Fire Hydrant,Donkey Kick,Frog Pump,Banded Lateral Walk,Clamshell,Plate Front Raise,Plate Pinch,Towel Hang,Kettlebell Halo,Cuban Press,Y-Raise,Prone Y-T-W,Wall Slide,Scapular Pull-Up,Spanish Squat,Wall Sit,Bodyweight Squat,Jump Squat,Sit-Up,Russian Twist,Flutter Kicks,Scissor Kicks,Heel Touch,Toe Touch,Mountain Climber,Bicycle Crunch,Renegade Row,Band Chest Fly,Band Row,Band Curl,Band Pushdown,Band Hammer Curl,Band Leg Curl,Kettlebell Curl,Kettlebell Floor Press,Floor Skull Crusher,Rolling Dumbbell Extension,Close-Grip Push-Up,Diamond Push-Up,Wide Push-Up,Decline Push-Up,Incline Push-Up,Front Raise,Cable Front Raise,Partial Lateral Raise,Lu Raise,Bodyweight Calf Raise,Stair Calf Raise,Tibialis Raise,Tibialis Raise Machine,Curtsy Lunge,Sumo Squat,Stability Ball Crunch,Stability Ball Pike,Stability Ball Leg Curl,Slider Leg Curl,Plank Up-Down,Bear Plank Hold,Body Saw,Stir the Pot,Floor Press,Landmine Press,Smith Close-Grip Press,Kettlebell Row,Kettlebell Press,Pike Push-Up,Cable External Rotation,Dumbbell External Rotation,Band External Rotation");
+// Fine lifts, but harder to learn: a new lifter gets an RDL, a goblet or machine squat, or a regular push-up first
+const NEWBIE_HARD = idSet("Good Morning,Banded Good Morning,Stiff-Leg Deadlift,Front Squat,Jump Squat,Deficit Push-Up,Cossack Squat,Deficit Deadlift,Snatch-Grip Deadlift");
 // Technical lifts: only suggested if you've done them before
 const SKILL = idSet("Overhead Squat,Zercher Squat,Snatch-Grip Deadlift,Deficit Deadlift,Jefferson Curl,Dragon Flag,Pistol Squat,Handstand Push-Up,Handstand Hold,L-Sit,Toes to Bar,Power Clean,Hang Clean,Clean and Jerk,Snatch,Hang Snatch,Clean Pull,Power Snatch,Push Jerk,Split Jerk,Hang Power Clean,Muscle Snatch,Anderson Squat,Bradford Press,Guillotine Press,Z Press,Sissy Squat,Shrimp Squat,Skater Squat,Archer Push-Up,Commando Pull-Up,Hanging Windshield Wiper,Kettlebell Snatch,Turkish Get-Up,Nordic Curl,Razor Curl,Ring Dip,Ring Push-Up,Rope Climb,Spoto Press,Larsen Press,Board Press,Pin Squat");
 // Loads the muscle hard at long lengths (stretched), which tends to build more muscle (Maeo 2021, 2023; Kinoshita 2023)
@@ -1299,6 +1301,19 @@ function targetFor(tpl, ctx){
   return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };
 }
 const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? "last time" : "last week"; };
+// How to find a starting weight on a lift you've never logged. Stopping a few reps short is the safe way to learn a lift,
+// and the app moves the weight from what you log, so a guess that's a bit light costs nothing.
+function firstTimeWhy(ex, lo, hi, intro){
+  const left = intro ? "3–4" : "2–3", stop = `stop at ${lo}–${hi} reps with ${left} left in the tank`;
+  if (ex.e === "BW" || ex.e === "BA"){
+    const hard = /Pull-Up|Chin-Up|Dip|Muscle-Up|Handstand|Pistol|Nordic/.test(ex.n);
+    return hard ? `First time. Do as many good reps as you can, up to ${hi}, and ${intro ? "leave 2–3 in the tank" : "stop 1–2 short of failure"}. Can't get ${lo}? Use the assisted machine or a band (⇄ Swap), and the app builds from there.`
+      : `First time. No weight needed: do ${lo}–${hi} reps with ${left} left. Too easy? Slow the lowering or hold a dumbbell.`;
+  }
+  if (["BB","TB","SM","EZ"].includes(ex.e) && klass(ex) !== "iso")
+    return `First time. Start with the empty bar (or a light weight) for 5 reps, then add a little and do 3–5 more. Keep going in small jumps until the reps start to slow down: that's about your working weight. Then ${stop}. Form first; the weight goes up from what you log.`;
+  return `First time. Pick a weight you think you could lift about ${hi + 3} times, and ${stop}. Too easy or too hard? Change it for the next set; the app learns from what you log.`;
+}
 function targetForBase(tpl, ctx){
   const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12);
   // big barbell lifts stop at least 1–2 reps short even in the hardest week: going closer adds fatigue and risk for
@@ -1306,7 +1321,7 @@ function targetForBase(tpl, ctx){
   const rir = klass(ex) === "heavy" && ctx.rir[0] < 1 ? [1, 2] : ctx.rir;
   const fill = (w, r, kind, why) => ({ kind, why, w, reps:Array.from({length:n}, (_,k) => Array.isArray(r) ? (r[k] != null ? r[k] : r[r.length-1]) : r) });
   const H = exposures(tpl.ex);
-  if (!H.length) return fill("", "", "new", ctx.intro ? `New exercise. Find a weight you could lift about ${hi+3} times and stop at ${lo}–${hi}, with 3–4 reps left.` : `First time. Pick a weight you can lift ${lo}–${hi} times with 1–3 reps left.`);
+  if (!H.length) return fill("", "", "new", firstTimeWhy(ex, lo, hi, ctx.intro));
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;
   const ago = ref === latest ? "last time" : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
   // Workouts you marked rough or off before starting don't count toward a stall or a slide, unless you made progress anyway.
@@ -2383,11 +2398,13 @@ function tripCard(){
 function trainView(){
   if (summary) return summaryView();
   if (state.active) return sessionView();
+  if (review && review.first && state.days.length) review = null;   // days made another way (a template) since the first-run screen opened
   if (review) return reviewView();
   if (!state.days.length){
-    return (calOffer ? calOfferView() : "") + moveInCard() + `<div class="panel"><h2>Let's build your program</h2><p class="hint">Set up 3 to 5 workout days. Start from a template, or build your own from about 290 exercises.</p>
+    return (calOffer ? calOfferView() : "") + moveInCard() + `<div class="panel"><h2>Let's build your program</h2><p class="hint">Answer a few questions and the app plans your workout days for you, or start from a template or build your own from about 290 exercises.</p>
       <p class="hint" style="font-size:0.735rem">Iron Log gives general training and nutrition guidance, not medical advice. Check with a doctor before starting if you have a health condition or injury, and stop any exercise that causes sharp pain.</p>
-      <button class="primary" data-act="tab" data-v="program" id="goProgram">Set up my workout days</button></div>` + quickStart();
+      <button class="primary" data-act="planFirst" id="planFirst">Plan it for me</button>
+      <button class="ghost" data-act="tab" data-v="program" id="goProgram">I'll pick a template or build my own</button></div>` + quickStart();
   }
   const nx = upNextIdx();
   const cards = state.days.map((d,i) => {
@@ -3100,7 +3117,11 @@ const near = (a, b) => { const x = bareName(a), y = bareName(b); return x.includ
 // more and go first, muscles trained once a week get a second day when they need it, and the days fit your time.
 function planNext(opt){
   const g = state.goals, A = analyzeBlock(), goal = SCHEMES[g.goal] ? g.goal : "muscle";
-  const schemeIdx = ((state.block.scheme || 0) + 1) % 2, sch = SCHEMES[goal][schemeIdx];
+  // a first block starts on the higher-rep scheme, which is easier to learn lifts on; after that the two alternate
+  const S2 = SCHEMES[goal], schemeIdx = opt.first ? (S2[0].heavy[0] >= S2[1].heavy[0] ? 0 : 1) : ((state.block.scheme || 0) + 1) % 2, sch = S2[schemeIdx];
+  // under a year of training: the layout's jobs are the plan (no extra exercises, at most 4 sets each, familiar main lifts).
+  // A judgment call: no beginner-specific volume data was found.
+  const newbie = g.exp === "new", MAXS = newbie ? 4 : 5;
   const last = usedIn(state.days); A.ex.forEach(r => last.add(r.id));
   const older = usedIn((state.blocks[state.blocks.length-1] || {}).days);
   const avoid = new Set(g.avoid), eqs = WHERE_EQ[g.where] ? new Set(WHERE_EQ[g.where].split(" ")) : null, prio = new Set(g.priority);
@@ -3160,7 +3181,7 @@ function planNext(opt){
     });
     return best;
   }
-  function addSlot(m, pat, kl, why, same){ const di = bestDay(m, same); if (di < 0) return null; const s = { m, t:"reps", pat, kl, old:null, sets:3, pos:days[di].items.length, loaded:true, added:why }; days[di].items.push(s); return s; }
+  function addSlot(m, pat, kl, why, same){ if (newbie) return null; const di = bestDay(m, same); if (di < 0) return null; const s = { m, t:"reps", pat, kl, old:null, sets:3, pos:days[di].items.length, loaded:true, added:why }; days[di].items.push(s); return s; }
   const kindFor = (m, a) => MAJOR.has(m) && !ISO_ANGLES.has(a) ? "comp" : "iso";
   // the angle this muscle is trained from least so far (isolation first on ties)
   const good = (m, a) => lib().some(x => x.m === m && angleOf(x) === a && (!eqs || eqs.has(x.e)) && !NICHE.has(x.id) && !avoid.has(x.id));
@@ -3184,12 +3205,12 @@ function planNext(opt){
     let T = P.target;
     // a new layout keeps its exercises: weekly sets rise to fill them (about 2–3 sets each)
     if (!keepSplit){ const minT = Math.min(20, Math.round(slots.length * 2.5)); if (T < minT){ T = P.target = minT; P.why.push(`raised to ${T} sets a week to fill the new ${nD}-day layout`); } }
-    while (slots.length * 5 < T){ const a = leastAngle(P.m), s = addSlot(P.m, a, kindFor(P.m, a), "Extra exercise to hold the added sets", true); if (!s) break; slots.push(s); }
+    while (slots.length * MAXS < T){ const a = leastAngle(P.m), s = addSlot(P.m, a, kindFor(P.m, a), "Extra exercise to hold the added sets", true); if (!s) break; slots.push(s); }
     while (slots.length > 1 && (keepSplit ? slots.length * 2 > T : T / slots.length < 2.5)){ let k = 0; slots.forEach((s, i) => { if (KRANK[s.kl] >= KRANK[slots[k].kl]) k = i; }); const s = slots.splice(k, 1)[0]; days.forEach(d => { const j = d.items.indexOf(s); if (j >= 0) d.items.splice(j, 1); }); }
     const base = slots.reduce((a, s) => a + s.sets, 0) || 1;
-    let given = 0; slots.forEach(s => { s.sets = Math.max(2, Math.min(5, Math.round(T * s.sets / base))); given += s.sets; });
+    let given = 0; slots.forEach(s => { s.sets = Math.max(2, Math.min(MAXS, Math.round(T * s.sets / base))); given += s.sets; });
     for (let guard = 0; given !== T && guard < 30; guard++){
-      const up = given < T, s = slots.filter(x => up ? x.sets < 5 : x.sets > 2).sort((a, b) => up ? KRANK[a.kl] - KRANK[b.kl] : KRANK[b.kl] - KRANK[a.kl])[0];
+      const up = given < T, s = slots.filter(x => up ? x.sets < MAXS : x.sets > 2).sort((a, b) => up ? KRANK[a.kl] - KRANK[b.kl] : KRANK[b.kl] - KRANK[a.kl])[0];
       if (!s) break; s.sets += up ? 1 : -1; given += up ? 1 : -1;
     }
   });
@@ -3208,6 +3229,7 @@ function planNext(opt){
     if (x.m === "Calves"){ if (/Seated|Bent-Knee/.test(x.n)) sc -= 2.5; else { sc += 1; why.push("straight-knee raises grew the calves far more than seated ones (Kinoshita 2023)"); } }
     const known = doneSet.has(x.id);
     if (SKILL.has(x.id) && !known) sc -= 5;
+    if (newbie && !known && NEWBIE_HARD.has(x.id)) sc -= 4;   // harder to learn: an RDL or goblet squat first
     if (chosen.some(c => c.id === x.id)) sc -= 4;
     if (older.has(x.id)) sc -= 1; else if (known){ sc += .75; why.push("you've done it before"); }
     if (old){
@@ -3249,6 +3271,11 @@ function planNext(opt){
       }
       if (!s.cands.length && s.old) s.cands = [keep(s)]; if (s.cands.length) take(s, di); });
   days.forEach(d => { d.items = d.items.filter(s => s.cands.length); });
+  // a full-body day keeps its lower-body compound, its push and its pull: angle coverage never turns the only one into
+  // a leg extension or a fly
+  const roleOf = q => q.kl === "iso" ? null : ["Quads","Hamstrings","Glutes"].includes(q.m) && ["squat","lunge","hinge"].includes(q.pat) ? "legs"
+    : (q.m === "Chest" && q.pat === "hpush") || (q.m === "Shoulders" && q.pat === "vpush") ? "push" : q.m === "Back" && ["hpull","vpull"].includes(q.pat) ? "pull" : null;
+  const soleRole = o => { const d = days[o.di], r = roleOf(o.s); return !!r && ["legs","push","pull"].every(k => d.items.some(q => roleOf(q) === k)) && d.items.filter(q => roleOf(q) === r).length === 1; };
   // 6. make sure each muscle is trained from its key angles (a press and a fly, a pulldown and a row, and so on)
   Object.keys(COVER).forEach(m => {
     const slots = days.flatMap((d, di) => d.items.map(s => ({ s, di }))).filter(o => o.s.m === m), cn = COVER_N[m] || [0];
@@ -3257,7 +3284,7 @@ function planNext(opt){
       const angle = o => angleOf(exById(o.s.cands[0].id)), count = {};
       if (slots.some(o => angle(o) === a)) return;
       slots.forEach(o => { count[angle(o)] = (count[angle(o)] || 0) + 1; });
-      const o = slots.filter(o => count[angle(o)] > 1).sort((p, q) => KRANK[q.s.kl] - KRANK[p.s.kl] || q.s.pos - p.s.pos)[0];
+      const o = slots.filter(o => count[angle(o)] > 1 && !soleRole(o)).sort((p, q) => KRANK[q.s.kl] - KRANK[p.s.kl] || q.s.pos - p.s.pos)[0];
       if (!o) return;
       const ci = chosen.findIndex(c => c.id === o.s.cands[0].id && c.di === o.di), was = ci >= 0 ? chosen.splice(ci, 1)[0] : null;
       const kl0 = o.s.kl; o.s.kl = kindFor(m, a);
@@ -3355,6 +3382,40 @@ function openReview(){
   review = { days:state.days.length, weeks:b.auto ? REC_WEEKS[state.goals.exp] : b.weeks, intro:true, seed:0, pick:{}, draft:null, goals:true };
   summary = null; state.tab = "train";
 }
+// First run: no days, no history. The planner builds a first block from the goals; nothing is archived.
+function openFirstPlan(){
+  const g = state.goals;
+  if (g.split === "keep") g.split = "full";
+  review = { days:3, weeks:REC_WEEKS[g.exp], intro:!state.sessions.length, seed:0, pick:{}, draft:null, goals:false, first:true, gearKept:g.noGear.length > 0 };
+  firstGear(); summary = null; state.tab = "train";
+}
+// equipment that rules out at least one exercise this kind of gym allows
+const gearGates = where => { const eqs = WHERE_EQ[where] ? new Set(WHERE_EQ[where].split(" ")) : null; return GEAR.map(q => q[0]).filter(k => lib().some(x => (!eqs || eqs.has(x.e)) && labelOf(x).gear.includes(k))); };
+// each time the gym type is picked, a home gym is assumed to have a pull-up bar and nothing else extra; dumbbells-only and bodyweight assume none.
+// A list someone already set before opening the screen is left alone.
+function firstGear(){
+  if (!review || !review.first || review.gearKept) return;
+  const w = state.goals.where; state.goals.noGear = w === "full" ? [] : gearGates(w).filter(k => !(w === "home" && k === "pullbar"));
+}
+function firstPlanTop(P){
+  const g = state.goals, chips = (k, map) => `<div class="chips">${Object.entries(map).map(([v, l]) => `<button class="chip" data-act="goal" data-k="${k}" data-v="${v}" id="g-${k}-${v}" aria-pressed="${String(g[k])===v}">${l}</button>`).join("")}</div>`;
+  const gch = k => `<button class="chip" data-act="gear" data-v="${k}" id="gg-${k}" aria-pressed="${!g.noGear.includes(k)}">${esc(GEAR.find(q => q[0] === k)[1])}</button>`;
+  return `<div class="panel"><div class="row"><div class="grow"><span class="eyebrow">Plan it for me</span><h2>Your first program</h2></div><button class="small ghost" data-act="rvClose" id="rvClose">Back</button></div>
+      <p class="hint">A few questions, then the plan updates below. You can change any of it later in the Program tab.</p>
+      <div class="gfield"><span class="gl">Main goal</span>${chips("goal", GOALS)}</div>
+      <div class="gfield"><span class="gl">How long you've trained consistently</span>${chips("exp", EXPS)}</div>
+      <div class="gfield"><span class="gl">Where you train</span>${chips("where", WHERES)}
+        ${g.where === "full" ? `<details style="margin-top:6px"><summary class="hint" style="cursor:pointer">My gym's equipment (${GEAR.length - g.noGear.length} of ${GEAR.length})</summary><p class="hint" style="margin:6px 0">Untick anything your gym doesn't have.</p><div class="chips">${GEAR.map(q => gch(q[0])).join("")}</div></details>`
+          : `<p class="hint" style="margin:6px 0 4px">Tick what you have:</p><div class="chips">${gearGates(g.where).map(gch).join("")}</div>`}</div>
+      <div class="gfield"><span class="gl">Days a week</span><div class="chips">${[2,3,4,5,6].map(n => `<button class="chip" data-act="rvDays" data-v="${n}" id="rvd-${n}" aria-pressed="${review.days===n}">${n}</button>`).join("")}</div></div>
+      <div class="gfield"><span class="gl">Layout</span>${chips("split", { full:"Full body", ul:"Upper / lower", ppl:"Push / pull / legs", auto:"Pick for me" })}
+        ${P.split ? `<p class="hint">${esc(P.split)}.</p>` : ""}</div>
+      <div class="gfield"><span class="gl">Workout length</span>${chips("minutes", MIN_OPTS)}</div></div>
+    <div class="panel"><h3>How it starts</h3>
+      <div class="row"><span class="grow"><b>Start with a learning week</b><br><span class="hint">One set fewer and lighter effort while you learn the exercises and find your weights. Recommended.</span></span><button class="chip" data-act="rvIntro" id="rvIntro" aria-pressed="${review.intro}">${review.intro ? "On" : "Off"}</button></div>
+      <p class="hint">Rep ranges: ${esc(P.scheme.name)}. Main lifts ${P.scheme.heavy.join("–")}, other compounds ${P.scheme.comp.join("–")}, isolation ${P.scheme.iso.join("–")}. The plan refreshes after ${review.weeks} weeks.</p>
+      <p class="hint">No weights to fill in. On each lift's first day the app tells you how to find a starting weight, then builds from what you log.</p></div>`;
+}
 function pickFor(di, xi){
   const s = review.draft.days[di].items[xi], p = review.pick[di + "-" + xi];
   if (p === "keep") return { id:s.old, why:"Kept from your last block." };
@@ -3363,7 +3424,7 @@ function pickFor(di, xi){
 }
 function reviewView(){
   const b = state.block, g = state.goals;
-  if (!review.draft) review.draft = planNext({ days:review.days, seed:review.seed });
+  if (!review.draft) review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first });
   const P = review.draft, A = P.A, ai = review.ai, useAi = !!(ai && ai.plan && ai.use);
   const tracked = A.ex.filter(r => r.n >= 2 && LIFT_MUSCLES.includes(r.m));
   const strong = tracked.filter(r => (r.trend === "up" || r.trend === "steady") && !r.stuck).sort((x, y) => y.ch - x.ch);
@@ -3386,6 +3447,8 @@ function reviewView(){
         ${s.added ? `<p class="why" style="color:var(--good);font-weight:700">➕ ${esc(s.added)}</p>` : ""}${ssNext ? `<span class="sslabel">🔗 Superset with ${esc(exById(pickFor(di, xi+1).id).n)}</span>${(w => w ? `<p class="why" style="color:var(--bad)">⚠️ ${esc(w)}</p>` : "")(ssWarnText(x, exById(pickFor(di, xi+1).id)))}` : ""}
         ${c.why ? `<p class="why">${esc(c.why)}</p>` : ""}
         <div class="btnrow"><button class="small ghost" data-act="rvAlt" data-d="${di}" data-x="${xi}" id="rva-${di}-${xi}" ${s.cands.length < 2 ? "disabled" : ""}>⇄ Another option</button>${s.old && s.old !== c.id ? `<button class="small ghost" data-act="rvKeep" data-d="${di}" data-x="${xi}" id="rvk-${di}-${xi}">Keep ${esc(exById(s.old).n)}</button>` : ""}</div></div>`; }).join("")}</div>`).join("");
+  if (review.first) return firstPlanTop(P) + `<h2>Your plan</h2><p class="hint" style="margin-top:-8px">Tap “Another option” to see the next best pick for any exercise.</p>${dayCards}
+    <button class="primary" data-act="rvStart" id="rvStart">Start my plan</button>`;
   return `<div class="panel"><div class="row"><div class="grow"><span class="eyebrow">Block ${b.n} review</span><h2>${new Date(b.start).toLocaleDateString(undefined,{month:"short",day:"numeric"})} – today</h2></div><button class="small ghost" data-act="rvClose" id="rvClose">Back</button></div>
       <div class="tiles"><div class="tile"><div class="v num">${A.S.length}</div><div class="l">workouts in ${plural(A.weeks, "week")}</div></div><div class="tile"><div class="v num">${Math.round(A.adherence * 100)}%</div><div class="l">of planned workouts</div></div>
         <div class="tile"><div class="v num">${strong.length}</div><div class="l">lifts got stronger</div></div><div class="tile"><div class="v num">${weak.length}</div><div class="l">stalled or slipped</div></div></div>
@@ -3430,13 +3493,13 @@ function archiveBlock(end){
     days:state.days.map(d => ({ name:d.name, items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi })) })) });
 }
 function startNextBlock(){
-  const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan;
-  archiveBlock(now);
+  const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan, first = !!review.first;
+  if (!first) archiveBlock(now); else state.goals.split = "keep";   // the chosen layout is now the days; later reviews keep them unless asked
   if (ai && ai.roadmap && ai.roadmap.length) state.roadmap = { made:now, steps:ai.roadmap };
   state.days = ai ? ai.days.map(d => ({ id:uid(), name:d.name, ...(d.when ? { when:d.when } : {}), items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi, rest:it.rest, ss:!!it.ss })) })) : P.days.map((d, di) => ({ id:uid(), name:d.name, items:d.items.map((s, xi) => { const c = pickFor(di, xi), x = exById(c.id); return { ex:c.id, sets:s.sets, lo:x.t === "time" ? (s.lo0 || 30) : s.lo, hi:x.t === "time" ? (s.hi0 || 60) : s.hi, rest:restFor(x), ss:!!s.ss }; }) }));
-  state.block = { id:uid(), n:old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
+  state.block = { id:uid(), n:first ? old.n + (blockSessions(old).length ? 1 : 0) : old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
   review = null; save(); render(); window.scrollTo(0,0);
-  showToast(`Block ${state.block.n} is ready.${state.block.intro ? " Week 1 is your learning week." : ""}`);
+  showToast(`${first ? "Your plan" : "Block " + state.block.n} is ready.${state.block.intro ? " Week 1 is your learning week." : ""}`);
 }
 
 // ---------- Claude: ask the coach, plan the next block, log from a photo ----------
@@ -3907,7 +3970,7 @@ function horizonText(){
   return out.join(" ");
 }
 function blockContent(){
-  const P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed })), A = P.A, b = state.block, g = state.goals, sch = P.scheme;
+  const P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first })), A = P.A, b = state.block, g = state.goals, sch = P.scheme;
   const mus = LIFT_MUSCLES.filter(m => A.mus[m]).map(m => `${m} ${A.mus[m].perWeek.toFixed(1)} a week (${TREND[A.mus[m].trend].toLowerCase()})`).join("; ");
   const tgt = LIFT_MUSCLES.filter(m => P.plan[m] && P.plan[m].target != null).map(m => `${m} ~${P.plan[m].target}${P.plan[m].prio ? " (priority)" : ""}`).join(", ");
   const mins = A.S.length ? Math.round(avg(A.S.map(x => (x.end - x.start) / 60000))) : 0;
@@ -3942,7 +4005,7 @@ function toPlan(res){
 }
 // The app's own check of a plan: time, balance, frequency, superset overlap, library names. Hard problems go back to Claude.
 function checkPlan(plan){
-  const g = state.goals, P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed })), hard = [], soft = [];
+  const g = state.goals, P = review.draft || (review.draft = planNext({ days:review.days, seed:review.seed, first:!!review.first })), hard = [], soft = [];
   if (plan.days.length !== review.days) hard.push(`The plan has ${plan.days.length} days. It needs exactly ${review.days}.`);
   plan.days.forEach(d => {
     d.mins = estMins(d.items);
@@ -4646,7 +4709,7 @@ document.addEventListener("click", e => {
       const doIt = () => { const t = TEMPLATES[b.dataset.v], old = state.block, had = blockSessions(old).length > 0;
         if (had && state.days.length) archiveBlock(Date.now());
         state.days = t.days.map(dd => ({ id:uid(), name:dd.name, items:dd.items.map(i=>({...i, sets:i.sets})) }));
-        state.block = { id:uid(), n:old.n + (had ? 1 : 0), start:Date.now(), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:false, scheme:0 };
+        state.block = { id:uid(), n:old.n + (had ? 1 : 0), start:Date.now(), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:!state.sessions.length, scheme:0 };   // a first block starts with the learning week
         save(); render(); showToast(`${t.name} loaded. Tweak anything you like.`); };
       if (state.days.length) confirmThen("tpl"+b.dataset.v, doIt); else doIt(); break;
     }
@@ -4657,7 +4720,7 @@ document.addEventListener("click", e => {
     case "look": { const L = state.goals.looks, k = b.dataset.v, i = L.indexOf(k); if (i >= 0) L.splice(i, 1); else L.push(k); state.goals.set = true; if (review){ review.draft = null; review.pick = {}; } save(); render(); break; }
     case "goal": { const k = b.dataset.k, v = k === "minutes" ? +b.dataset.v : b.dataset.v; state.goals[k] = v; state.goals.set = true;
       if (k === "exp" && state.block.auto) state.block.weeks = REC_WEEKS[v];
-      if (review){ review.draft = null; review.pick = {}; review.ai = null; if (k === "exp") review.weeks = REC_WEEKS[v]; } save(); render(); break; }
+      if (review){ review.draft = null; review.pick = {}; review.ai = null; if (k === "exp") review.weeks = REC_WEEKS[v]; if (k === "where") firstGear(); } save(); render(); break; }
     case "prio": { const p = state.goals.priority, m = b.dataset.v, k = p.indexOf(m);
       if (k >= 0) p.splice(k, 1); else if (p.length >= 3){ showToast("Pick up to 3. Prioritizing everything means prioritizing nothing."); break; } else p.push(m);
       state.goals.set = true; if (review){ review.draft = null; review.pick = {}; review.ai = null; } save(); render(); break; }
@@ -4666,6 +4729,7 @@ document.addEventListener("click", e => {
     case "bShift": state.block.start = Math.min(startOfDay(Date.now()), state.block.start + (+b.dataset.v) * dayMs); save(); render(); break;
     case "bMore": state.block.weeks = Math.min(16, state.block.weeks + 1); state.block.auto = false; state.block.ext = (state.block.ext || 0) + 1; save(); render(); showToast("One more week. You'll be asked again after it."); break;
     case "openReview": openReview(); render(); window.scrollTo(0,0); break;
+    case "planFirst": openFirstPlan(); save(); render(); window.scrollTo(0,0); break;
     case "rvClose": review = null; render(); window.scrollTo(0,0); break;
     case "rvGoals": review.goals = !review.goals; render(); break;
     case "rvDays": review.days = +b.dataset.v; review.draft = null; review.pick = {}; review.ai = null; render(); break;
