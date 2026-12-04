@@ -166,4 +166,6 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Beginners can still get supersets when time is short (45 min, or 60 min on 2 days).
 - Bodyweight-only plans still pick Banded Good Morning or Cossack Squat when nothing easier fits, and bodyweight rep ranges follow the goal's scheme.
 - "Dumbbells only" also allows bands, kettlebells, a stability ball, an ab wheel and a bench, as it did before.
+- Bodyweight at 4–6 days repeats an exercise or two in the week (Band Hammer Curl, Banded Good Morning); the library is small. Same on main before this change.
+- Ungated kit: suspension trainer and rings (bodyweight), stability ball and ab wheel (dumbbells) have no equipment chip.
 - A full gym assumes every machine (pendulum squat, landmine, etc.) unless the person opens the equipment list.
