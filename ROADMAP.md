@@ -145,3 +145,16 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Sets tagged D also stay out of "more total work", best day and the records check behind stalls (`exposuresRaw`, `prHistory`, `itemPRs`), so a burnout set can't hide a stall.
 
 **Known limits:** three or more different weights, or a lighter set before the top one, fall back to the old single-weight rule. Stall advice (push, rest, pair, late, cut) still asks for the top weight on every set. A flat-reps test is overruled by the split (dropping the weight says the top weight was not light).
+
+---
+
+## First-run "Plan it for me" (in progress)
+
+**Why:** friends opening the app get a long goals form and a fixed template that ignores equipment, experience and time (Dumbbells only still gets barbell squats; a new lifter gets deadlifts for 3–5). The smart planner (`planNext`) respects all of that but only runs at a block review, and as a first block for a new lifter it picked good mornings 5×5–8 and turned day C's squat and press into leg extensions and flies (step 6, angle coverage).
+
+**Plan (advisor-reviewed), three commits:**
+1. **Learning week and guidance.** A first block (no sessions logged at all) starts with the learning week, from the template or the plan. "Find your weight" says how: barbell lifts ramp up from the empty bar; dumbbells and machines start at a weight you could lift ~3 more times than the top of the range; pull-ups and dips can use the assisted machine or a band.
+2. **Planner, beginner rules (experience "Under 1 year").** The layout's jobs are the plan: no added slots, at most 4 sets per exercise, never convert a day's only lower-body compound, push or pull. First block uses the higher-rep scheme. Unfamiliar hinges (good morning, stiff-leg) lose out to RDLs. This is judgment, not research (no beginner-specific volume data found). Everyone's full-body days keep a lower compound, a push and a pull. States with history at other experience levels must give identical plans (baseline saved before the change).
+3. **First-run screen.** "Plan it for me": goal, experience, where you train (pull-up bar / dip station tick boxes for Dumbbells only and Bodyweight), days a week and workout length. Builds the first block with the planner and shows it; no block archived, block number stays 1.
+
+**Tests:** property matrix over equipment × experience × days × seeds: equipment and gear respected, no exercise twice in a week, each full-body day has a lower compound + push + pull, minutes within the setting, beginners ≤4 sets and the layout's exercise count.
