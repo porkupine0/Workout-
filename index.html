@@ -1299,6 +1299,19 @@ function targetFor(tpl, ctx){
   return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };
 }
 const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? "last time" : "last week"; };
+// How to find a starting weight on a lift you've never logged. Stopping a few reps short is the safe way to learn a lift,
+// and the app moves the weight from what you log, so a guess that's a bit light costs nothing.
+function firstTimeWhy(ex, lo, hi, intro){
+  const left = intro ? "3–4" : "2–3", stop = `stop at ${lo}–${hi} reps with ${left} left in the tank`;
+  if (ex.e === "BW" || ex.e === "BA"){
+    const hard = /Pull-Up|Chin-Up|Dip|Muscle-Up|Handstand|Pistol|Nordic/.test(ex.n);
+    return hard ? `First time. Do as many good reps as you can, up to ${hi}, and ${intro ? "leave 2–3 in the tank" : "stop 1–2 short of failure"}. Can't get ${lo}? Use the assisted machine or a band (⇄ Swap), and the app builds from there.`
+      : `First time. No weight needed: do ${lo}–${hi} reps with ${left} left. Too easy? Slow the lowering or hold a dumbbell.`;
+  }
+  if (["BB","TB","SM","EZ"].includes(ex.e) && klass(ex) !== "iso")
+    return `First time. Start with the empty bar (or a light weight) for 5 reps, then add a little and do 3–5 more. Keep going in small jumps until the reps start to slow down: that's about your working weight. Then ${stop}. Form first; the weight goes up from what you log.`;
+  return `First time. Pick a weight you think you could lift about ${hi + 3} times, and ${stop}. Too easy or too hard? Change it for the next set; the app learns from what you log.`;
+}
 function targetForBase(tpl, ctx){
   const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12);
   // big barbell lifts stop at least 1–2 reps short even in the hardest week: going closer adds fatigue and risk for
@@ -1306,7 +1319,7 @@ function targetForBase(tpl, ctx){
   const rir = klass(ex) === "heavy" && ctx.rir[0] < 1 ? [1, 2] : ctx.rir;
   const fill = (w, r, kind, why) => ({ kind, why, w, reps:Array.from({length:n}, (_,k) => Array.isArray(r) ? (r[k] != null ? r[k] : r[r.length-1]) : r) });
   const H = exposures(tpl.ex);
-  if (!H.length) return fill("", "", "new", ctx.intro ? `New exercise. Find a weight you could lift about ${hi+3} times and stop at ${lo}–${hi}, with 3–4 reps left.` : `First time. Pick a weight you can lift ${lo}–${hi} times with 1–3 reps left.`);
+  if (!H.length) return fill("", "", "new", firstTimeWhy(ex, lo, hi, ctx.intro));
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;
   const ago = ref === latest ? "last time" : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
   // Workouts you marked rough or off before starting don't count toward a stall or a slide, unless you made progress anyway.
@@ -4646,7 +4659,7 @@ document.addEventListener("click", e => {
       const doIt = () => { const t = TEMPLATES[b.dataset.v], old = state.block, had = blockSessions(old).length > 0;
         if (had && state.days.length) archiveBlock(Date.now());
         state.days = t.days.map(dd => ({ id:uid(), name:dd.name, items:dd.items.map(i=>({...i, sets:i.sets})) }));
-        state.block = { id:uid(), n:old.n + (had ? 1 : 0), start:Date.now(), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:false, scheme:0 };
+        state.block = { id:uid(), n:old.n + (had ? 1 : 0), start:Date.now(), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:!state.sessions.length, scheme:0 };   // a first block starts with the learning week
         save(); render(); showToast(`${t.name} loaded. Tweak anything you like.`); };
       if (state.days.length) confirmThen("tpl"+b.dataset.v, doIt); else doIt(); break;
     }

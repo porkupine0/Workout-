@@ -65,6 +65,14 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(spl.dTag, 'split: lighter sets all tagged D keep the old single-weight rule', JSON.stringify(spl));
   ok(spl.pre === '80,75,75' && /80 lb × 11, then 75 lb × 11, 10/.test(spl.line) && spl.hit && spl.miss, 'split: sets prefill per weight, the line shows both, the target check uses each weight', JSON.stringify(spl));
   ok(spl.back === '[80,75,75]' && spl.kg !== spl.back && spl.clean === '[80,75,75]' && spl.bad, 'split: per-set weights survive a unit switch and a backup; bad values are dropped', JSON.stringify(spl));
+  // first block: the learning week is on, and "find your weight" says how
+  const fr = await p.evaluate(() => { const out = {}, F = n => lib().find(e => e.n === n), old = { s:state.sessions, d:state.days, b:state.block };
+    state.sessions = []; state.days = []; confirmKey = null; document.body.insertAdjacentHTML('beforeend', '<button id="tplT" data-act="tpl" data-v="fb"></button>'); document.getElementById('tplT').click();
+    out.intro = state.block.intro === true; state.sessions = [{ id:'x', dayId:'y', start:1, end:2, items:[] }]; state.days = []; document.body.insertAdjacentHTML('beforeend', '<button id="tplT2" data-act="tpl" data-v="fb"></button>'); document.getElementById('tplT2').click(); out.introLater = state.block.intro;
+    const w = (n, intro) => firstTimeWhy(F(n), 8, 12, intro); out.dl = /empty bar/.test(w('Deadlift', true)); out.pu = /assisted/.test(w('Pull-Up', true)); out.db = /15 times/.test(w('Dumbbell Curl', false));
+    state.sessions = old.s; state.days = old.d; state.block = old.b; return out; });
+  ok(fr.intro && !fr.introLater, 'a first block starts with the learning week; later ones do not', JSON.stringify(fr));
+  ok(fr.dl && fr.pu && fr.db, 'first time: barbell ramps from the empty bar, pull-ups can use help, dumbbells pick a weight', JSON.stringify(fr));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
   const bounce = await p.evaluate(() => {
     const F = n => lib().find(e => e.n === n).id, W = 7*864e5, ex = exById(F('Chest-Supported Dumbbell Row')); let e1 = 100 * (1 + 13/30), boxes = 0, ws = [];
