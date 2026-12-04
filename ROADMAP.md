@@ -169,3 +169,13 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Bodyweight at 4–6 days repeats an exercise or two in the week (Band Hammer Curl, Banded Good Morning); the library is small. Same on main before this change.
 - Ungated kit: suspension trainer and rings (bodyweight), stability ball and ab wheel (dumbbells) have no equipment chip.
 - A full gym assumes every machine (pendulum squat, landmine, etc.) unless the person opens the equipment list.
+
+## Shorter rests (built)
+
+**Why:** some people hate 2–3 minute rests. Resting more than 60 s helps growth a little and past ~90 s adds little (Singer 2024). Small one-session studies suggest women recover faster between sets (PeerJ 2026; 2024 squat study). Supersets build about the same size and strength (Zhang/Weakley 2025 meta-analysis), with a small strength cost when big lifts are paired (Iversen 2024). All from search summaries. It's a preference anyone can pick, not a rule by sex; a female profile only gets a one-line hint.
+
+**As built:** goals and the first-run screen have "Rest between sets: Standard / Shorter". Shorter means 90 s main lifts, 75 s other compounds, 60 s isolation (the strength goal's main lifts keep 180 s). Moves between exercises cap at 90 s instead of 120. Switching to Shorter trims longer rests in your days and remembers them (`restStd`); switching back restores any you didn't change since. Templates and new plans loaded while on Shorter are trimmed too. The first-run screen also offers the Supersets choice. Claude's planner is told.
+
+**Checked:** Standard plans identical to before. A 10-week rep-loss simulation (2–3 reps lost a set on Shorter vs 1.5 on Standard) gives no extra resets, swaps or step-back boxes; weight moves up later, because later sets must stay within a rep of the range.
+
+**Known limits:** a superset round rests the second exercise's rest (the time estimate assumes 75% of the longer one). With "Only to save time", Shorter means fewer supersets, since days already fit.
