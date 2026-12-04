@@ -136,10 +136,12 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 
 **Why:** with dumbbells in 5 lb steps, a lifter may do 80 × 10 and then drop to 75 to stay in range. The target used to read only the 80 set and ask for 80 on every set, and one set reaching 12 jumped every set.
 
-- `splitOf` spots it: last time's sets (warm-ups and a build-week 4th set left out) are the top weight first, then one lower weight, with no D tags.
+- `splitOf` spots it: last time's sets (warm-ups and a build-week 4th set left out) are the top weight first, then one lower weight. Sets tagged D (a drop or burnout set) are left out first, so a light burnout set doesn't break the layout; an untagged one does (three weights fall back to the old rule).
 - `targetFor` (a wrapper around `targetForBase`) applies it only on the normal path. Pain, step-backs, stalls, layoffs (3+ weeks), learning, easy and light weeks, and rough or off days keep their own rules.
 - Next time follows the layout with a rep more at each weight (`target.ws`, per-set weights; `target.w` stays the top weight). The lighter sets move up one step once they reach the top of the range, never past the top weight. The top weight only goes up once every set is on it, so the sets come back to one weight (the user's choice).
 - `target.ws` is converted by `convertUnits`, cleaned in `cleanState`, used by the set prefill, `targetLine` and `hitTarget`, and dropped when a hotel day caps the dumbbells.
 - Research (search summaries): dropping load to stay in range gave the same growth and 10RM as a fixed load, with lower effort ratings (2018 load-reduction trial, 21 people, arms); pyramid schemes match straight sets (2023 review); adding reps counts like adding load (Plotkin 2022). No trial tests this exact heavy-then-lighter pattern.
+
+- Sets tagged D also stay out of "more total work", best day and the records check behind stalls (`exposuresRaw`, `prHistory`, `itemPRs`), so a burnout set can't hide a stall.
 
 **Known limits:** three or more different weights, or a lighter set before the top one, fall back to the old single-weight rule. Stall advice (push, rest, pair, late, cut) still asks for the top weight on every set. A flat-reps test is overruled by the split (dropping the weight says the top weight was not light).

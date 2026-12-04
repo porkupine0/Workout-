@@ -46,16 +46,23 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   t = await T(DBP, [S([80,10],[80,9],[75,10])], {}, { sets:2 }); ok(!t.ws && t.kind !== 'up', 'split: fewer sets today than top sets keeps the usual rule', JSON.stringify(t));
   t = await T(DBP, [S([80,6],[75,10],[75,9])]); ok(JSON.stringify(t.ws) === '[80,75,75]' && t.reps[0] >= 8 && t.reps.every(r => r >= 7), 'split: reps never under the range floor', JSON.stringify(t));
   t = await T(DBP, [S([80,10],[80,10],[75,10])]); ok(t.w === 80 && JSON.stringify(t.ws) === '[80,80,75]' && t.flag !== 'test', 'split: two flat top sets then a drop does not test a jump', JSON.stringify(t));
+  const bo = await p.evaluate(() => { const F = lib().find(e => e.n === 'Dumbbell Bench Press'), W = 7*864e5, ctx = { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }, out = {};
+    const mk = (k, sets) => ({ id:'bo'+k, dayId:'d1', start:Date.now()-(5-k)*W-3600e3, end:Date.now()-(5-k)*W, items:[{ ex:F.id, sets:sets.map(([w, r, tag]) => ({ w:String(w), r:String(r), done:true, ...(tag ? { tag } : {}) })) }] });
+    state.sessions = [mk(4, [[80,11],[75,11],[75,10],[40,20,'D']])]; expoCache.key = Math.random(); out.t = targetFor({ ex:F.id, sets:3, lo:8, hi:12 }, ctx);
+    state.sessions = [0,1,2,3].map(k => mk(k, [[80,10],[80,9],[80,8],[40,18 + k,'D']])); expoCache.key = Math.random(); out.imp = exposures(F.id).map(h => h.improved);
+    state.sessions = []; return out; });
+  ok(JSON.stringify(bo.t.ws) === '[80,75,75]' && bo.t.reps.join() === '12,12,11', 'a burnout set tagged D keeps the split layout', JSON.stringify(bo.t));
+  ok(JSON.stringify(bo.imp) === '[true,false,false,false]', 'a growing burnout set (D) does not hide a stall', JSON.stringify(bo.imp));
   const spl = await p.evaluate(() => { const F = lib().find(e => e.n === 'Dumbbell Bench Press'), W = 7*864e5, out = {}; expoCache.key = Math.random();
     state.sessions = [{ id:'z', dayId:'d1', start:Date.now()-W-3600e3, end:Date.now()-W, items:[{ ex:F.id, sets:[['80','10'],['75','10'],['75','9']].map(([w, r]) => ({ w, r, done:true })) }] }];
-    state.sessions[0].items[0].sets[1].tag = 'D'; expoCache.key = Math.random(); out.dTag = !targetFor({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }).ws; delete state.sessions[0].items[0].sets[1].tag; expoCache.key = Math.random();
+    state.sessions[0].items[0].sets[1].tag = 'D'; state.sessions[0].items[0].sets[2].tag = 'D'; expoCache.key = Math.random(); out.dTag = !targetFor({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }).ws; delete state.sessions[0].items[0].sets[1].tag; delete state.sessions[0].items[0].sets[2].tag; expoCache.key = Math.random();
     const it = buildSessionItem({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }, true); out.pre = it.sets.map(q => q.w).join();
     out.line = targetLine(it, F); it.sets.forEach((q, k) => { q.r = String(it.target.reps[k]); q.done = true; }); out.hit = hitTarget(it); it.sets[1].w = '70'; out.miss = !hitTarget(it); it.sets[1].w = '75';
     state.active = { id:'a1', items:[it] }; convertUnits('kg'); state.units = 'kg'; out.kg = JSON.stringify(it.target.ws); convertUnits('lb'); state.units = 'lb'; out.back = JSON.stringify(it.target.ws);
     const c = JSON.parse(JSON.stringify({ active:{ items:[it] }, sessions:[] })); cleanState(c); out.clean = JSON.stringify(c.active.items[0].target.ws);
     const bad = JSON.parse(JSON.stringify({ active:{ items:[{ ex:F.id, sets:[], target:{ w:80, ws:['x'], reps:[] } }] }, sessions:[] })); cleanState(bad); out.bad = bad.active.items[0].target.ws === undefined;
     state.active = null; state.sessions = []; return out; });
-  ok(spl.dTag, 'split: a set tagged D keeps the old single-weight rule', JSON.stringify(spl));
+  ok(spl.dTag, 'split: lighter sets all tagged D keep the old single-weight rule', JSON.stringify(spl));
   ok(spl.pre === '80,75,75' && /80 lb × 11, then 75 lb × 11, 10/.test(spl.line) && spl.hit && spl.miss, 'split: sets prefill per weight, the line shows both, the target check uses each weight', JSON.stringify(spl));
   ok(spl.back === '[80,75,75]' && spl.kg !== spl.back && spl.clean === '[80,75,75]' && spl.bad, 'split: per-set weights survive a unit switch and a backup; bad values are dropped', JSON.stringify(spl));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
