@@ -2489,13 +2489,14 @@ function sessionView(){
     const hint = it.target ? "" : overloadHint(it);
     const ssPrev = xi > 0 && a.items[xi-1].ss, inSS = it.ss || ssPrev;
     const rows = it.sets.map((s, si) => `<div class="setrow ${s.done?"done":""}">
-        <button class="sn num tagbtn ${s.tag?"tg-"+s.tag:""}" data-act="tag" data-x="${xi}" data-s="${si}" id="tag-${xi}-${si}" aria-label="Set ${si+1} type: ${s.tag?TAGS[s.tag]:"working set"}. Tap to change">${s.tag||si+1}</button>
+        <button class="sn num tagbtn ${s.tag?"tg-"+s.tag:""}" data-act="tag" data-x="${xi}" data-s="${si}" id="tag-${xi}-${si}" aria-label="Set ${si+1} type: ${s.tag?TAGS[s.tag]:"working set"}. Tap to change">${s.tag||it.sets.slice(0, si + 1).filter(q => q.tag !== "W").length}</button>
         ${isT ? `<input type="text" inputmode="numeric" id="w-${xi}-${si}" data-f="w" data-x="${xi}" data-s="${si}" value="${esc(s.w)}" placeholder="${U()} (opt.)" autocomplete="off" aria-label="Set ${si+1} added weight">
                  <input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="r" data-x="${xi}" data-s="${si}" value="${esc(s.r)}" placeholder="m:ss" autocomplete="off" aria-label="Set ${si+1} time">`
                : `<input type="text" inputmode="decimal" id="w-${xi}-${si}" data-f="w" data-x="${xi}" data-s="${si}" value="${esc(s.w)}" placeholder="${ex.e==="BW"?"BW":U()}" autocomplete="off" aria-label="Set ${si+1} weight">
                  ${isUni(ex) ? `<span class="lr"><input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="rl" data-x="${xi}" data-s="${si}" value="${esc(s.rl != null ? s.rl : s.r)}" placeholder="L" autocomplete="off" aria-label="Set ${si+1} left reps"><input type="text" inputmode="numeric" id="rr-${xi}-${si}" data-f="rr" data-x="${xi}" data-s="${si}" value="${esc(s.rr != null ? s.rr : s.r)}" placeholder="R" autocomplete="off" aria-label="Set ${si+1} right reps"></span>`
                  : `<input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="r" data-x="${xi}" data-s="${si}" value="${esc(s.r)}" placeholder="${it.lo&&it.hi?`${it.lo}-${it.hi}`:"reps"}" autocomplete="off" aria-label="Set ${si+1} reps">`}`}
         <button class="ck" data-act="done" data-x="${xi}" data-s="${si}" id="ck-${xi}-${si}" aria-pressed="${s.done}" aria-label="Set ${si+1} done">✓</button>
+        ${s.tag === "W" && !s.done && it.sets.length > 1 ? `<span class="setmeta"><button class="small ghost" data-act="rmWU" data-x="${xi}" data-s="${si}" id="rmwu-${xi}-${si}" aria-label="Remove warm-up set ${si+1}" style="padding:4px 10px;min-height:0">✕ Skip this warm-up</button></span>` : ""}
         ${s.done ? `<span class="setmeta num">${s.rest!=null?`rested ${fmtTime(s.rest)}`:""}${s.pr?`${s.rest!=null?" · ":""}<b>🏆 ${s.pr===true?"New PR!":esc(s.pr)}</b>`:""}
           ${s.tag!=="W"&&!isT?`<span class="rir" role="group" aria-label="Reps in reserve"><span class="rl">RIR</span>${[0,1,2,3,4].map(v=>`<button data-act="rir" data-x="${xi}" data-s="${si}" data-v="${v}" id="rir-${xi}-${si}-${v}" aria-pressed="${s.rir===v}">${v===4?"4+":v}</button>`).join("")}</span>`:""}</span>` : ""}
       </div>`).join("");
@@ -4606,6 +4607,7 @@ document.addEventListener("click", e => {
     case "ssFixApply": { if (ssFix && ssFix.res && ssFix.res.items){ state.days[ssFix.d].items = ssFix.res.items; showToast("Pairs updated. Your next workout uses them."); } ssFix = null; save(); render(); break; }
     case "swapMode": state.swapMode = b.dataset.v; save(); render(); break;
     case "addSet": { const it = state.active.items[x], l = it.sets[it.sets.length-1]; it.sets.push({ w:l?l.w:"", r:l?l.r:"", done:false }); save(); render(); break; }
+    case "rmWU": { const it = state.active.items[x], si = +b.dataset.s, q = it.sets[si]; if (q && q.tag === "W" && !q.done && it.sets.length > 1){ it.sets.splice(si, 1); save(); render(); } break; }   // one warm-up is enough some days
     case "rmSet": { const it = state.active.items[x], drop = () => { if (it.sets.length > 1) it.sets.pop(); save(); render(); };
       if (it.sets.length > 1 && it.sets[it.sets.length - 1].done) confirmThen("rmset" + x, drop); else drop(); break; }
     case "restTap": { const it = state.active.items[x]; startTimer(it.rest, exById(it.ex).n); save(); render(); break; }
