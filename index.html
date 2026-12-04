@@ -640,6 +640,8 @@ const PRIME = idSet("Barbell Bench Press,Incline Barbell Bench Press,Dumbbell Be
   + "Wrist Curl,Reverse Wrist Curl,Reverse Curl,Farmer's Carry,Dead Hang");
 // Low-value or awkward picks for a gym plan: only used when nothing better fits
 const NICHE = idSet("Svend Press,Squeeze Press,Superman,Bench Dip,Upright Row,Cable Upright Row,Dumbbell Upright Row,Behind-the-Back Shrug,Tate Press,21s,Drag Curl,Waiter Curl,Pinwheel Curl,Fire Hydrant,Donkey Kick,Frog Pump,Banded Lateral Walk,Clamshell,Plate Front Raise,Plate Pinch,Towel Hang,Kettlebell Halo,Cuban Press,Y-Raise,Prone Y-T-W,Wall Slide,Scapular Pull-Up,Spanish Squat,Wall Sit,Bodyweight Squat,Jump Squat,Sit-Up,Russian Twist,Flutter Kicks,Scissor Kicks,Heel Touch,Toe Touch,Mountain Climber,Bicycle Crunch,Renegade Row,Band Chest Fly,Band Row,Band Curl,Band Pushdown,Band Hammer Curl,Band Leg Curl,Kettlebell Curl,Kettlebell Floor Press,Floor Skull Crusher,Rolling Dumbbell Extension,Close-Grip Push-Up,Diamond Push-Up,Wide Push-Up,Decline Push-Up,Incline Push-Up,Front Raise,Cable Front Raise,Partial Lateral Raise,Lu Raise,Bodyweight Calf Raise,Stair Calf Raise,Tibialis Raise,Tibialis Raise Machine,Curtsy Lunge,Sumo Squat,Stability Ball Crunch,Stability Ball Pike,Stability Ball Leg Curl,Slider Leg Curl,Plank Up-Down,Bear Plank Hold,Body Saw,Stir the Pot,Floor Press,Landmine Press,Smith Close-Grip Press,Kettlebell Row,Kettlebell Press,Pike Push-Up,Cable External Rotation,Dumbbell External Rotation,Band External Rotation");
+// Fine lifts, but harder to learn: a new lifter gets an RDL, a goblet or machine squat, or a regular push-up first
+const NEWBIE_HARD = idSet("Good Morning,Banded Good Morning,Stiff-Leg Deadlift,Front Squat,Jump Squat,Deficit Push-Up,Cossack Squat,Deficit Deadlift,Snatch-Grip Deadlift");
 // Technical lifts: only suggested if you've done them before
 const SKILL = idSet("Overhead Squat,Zercher Squat,Snatch-Grip Deadlift,Deficit Deadlift,Jefferson Curl,Dragon Flag,Pistol Squat,Handstand Push-Up,Handstand Hold,L-Sit,Toes to Bar,Power Clean,Hang Clean,Clean and Jerk,Snatch,Hang Snatch,Clean Pull,Power Snatch,Push Jerk,Split Jerk,Hang Power Clean,Muscle Snatch,Anderson Squat,Bradford Press,Guillotine Press,Z Press,Sissy Squat,Shrimp Squat,Skater Squat,Archer Push-Up,Commando Pull-Up,Hanging Windshield Wiper,Kettlebell Snatch,Turkish Get-Up,Nordic Curl,Razor Curl,Ring Dip,Ring Push-Up,Rope Climb,Spoto Press,Larsen Press,Board Press,Pin Squat");
 // Loads the muscle hard at long lengths (stretched), which tends to build more muscle (Maeo 2021, 2023; Kinoshita 2023)
@@ -3113,7 +3115,11 @@ const near = (a, b) => { const x = bareName(a), y = bareName(b); return x.includ
 // more and go first, muscles trained once a week get a second day when they need it, and the days fit your time.
 function planNext(opt){
   const g = state.goals, A = analyzeBlock(), goal = SCHEMES[g.goal] ? g.goal : "muscle";
-  const schemeIdx = ((state.block.scheme || 0) + 1) % 2, sch = SCHEMES[goal][schemeIdx];
+  // a first block starts on the higher-rep scheme, which is easier to learn lifts on; after that the two alternate
+  const S2 = SCHEMES[goal], schemeIdx = opt.first ? (S2[0].heavy[0] >= S2[1].heavy[0] ? 0 : 1) : ((state.block.scheme || 0) + 1) % 2, sch = S2[schemeIdx];
+  // under a year of training: the layout's jobs are the plan (no extra exercises, at most 4 sets each, familiar main lifts).
+  // A judgment call: no beginner-specific volume data was found.
+  const newbie = g.exp === "new", MAXS = newbie ? 4 : 5;
   const last = usedIn(state.days); A.ex.forEach(r => last.add(r.id));
   const older = usedIn((state.blocks[state.blocks.length-1] || {}).days);
   const avoid = new Set(g.avoid), eqs = WHERE_EQ[g.where] ? new Set(WHERE_EQ[g.where].split(" ")) : null, prio = new Set(g.priority);
@@ -3173,7 +3179,7 @@ function planNext(opt){
     });
     return best;
   }
-  function addSlot(m, pat, kl, why, same){ const di = bestDay(m, same); if (di < 0) return null; const s = { m, t:"reps", pat, kl, old:null, sets:3, pos:days[di].items.length, loaded:true, added:why }; days[di].items.push(s); return s; }
+  function addSlot(m, pat, kl, why, same){ if (newbie) return null; const di = bestDay(m, same); if (di < 0) return null; const s = { m, t:"reps", pat, kl, old:null, sets:3, pos:days[di].items.length, loaded:true, added:why }; days[di].items.push(s); return s; }
   const kindFor = (m, a) => MAJOR.has(m) && !ISO_ANGLES.has(a) ? "comp" : "iso";
   // the angle this muscle is trained from least so far (isolation first on ties)
   const good = (m, a) => lib().some(x => x.m === m && angleOf(x) === a && (!eqs || eqs.has(x.e)) && !NICHE.has(x.id) && !avoid.has(x.id));
@@ -3197,12 +3203,12 @@ function planNext(opt){
     let T = P.target;
     // a new layout keeps its exercises: weekly sets rise to fill them (about 2–3 sets each)
     if (!keepSplit){ const minT = Math.min(20, Math.round(slots.length * 2.5)); if (T < minT){ T = P.target = minT; P.why.push(`raised to ${T} sets a week to fill the new ${nD}-day layout`); } }
-    while (slots.length * 5 < T){ const a = leastAngle(P.m), s = addSlot(P.m, a, kindFor(P.m, a), "Extra exercise to hold the added sets", true); if (!s) break; slots.push(s); }
+    while (slots.length * MAXS < T){ const a = leastAngle(P.m), s = addSlot(P.m, a, kindFor(P.m, a), "Extra exercise to hold the added sets", true); if (!s) break; slots.push(s); }
     while (slots.length > 1 && (keepSplit ? slots.length * 2 > T : T / slots.length < 2.5)){ let k = 0; slots.forEach((s, i) => { if (KRANK[s.kl] >= KRANK[slots[k].kl]) k = i; }); const s = slots.splice(k, 1)[0]; days.forEach(d => { const j = d.items.indexOf(s); if (j >= 0) d.items.splice(j, 1); }); }
     const base = slots.reduce((a, s) => a + s.sets, 0) || 1;
-    let given = 0; slots.forEach(s => { s.sets = Math.max(2, Math.min(5, Math.round(T * s.sets / base))); given += s.sets; });
+    let given = 0; slots.forEach(s => { s.sets = Math.max(2, Math.min(MAXS, Math.round(T * s.sets / base))); given += s.sets; });
     for (let guard = 0; given !== T && guard < 30; guard++){
-      const up = given < T, s = slots.filter(x => up ? x.sets < 5 : x.sets > 2).sort((a, b) => up ? KRANK[a.kl] - KRANK[b.kl] : KRANK[b.kl] - KRANK[a.kl])[0];
+      const up = given < T, s = slots.filter(x => up ? x.sets < MAXS : x.sets > 2).sort((a, b) => up ? KRANK[a.kl] - KRANK[b.kl] : KRANK[b.kl] - KRANK[a.kl])[0];
       if (!s) break; s.sets += up ? 1 : -1; given += up ? 1 : -1;
     }
   });
@@ -3221,6 +3227,7 @@ function planNext(opt){
     if (x.m === "Calves"){ if (/Seated|Bent-Knee/.test(x.n)) sc -= 2.5; else { sc += 1; why.push("straight-knee raises grew the calves far more than seated ones (Kinoshita 2023)"); } }
     const known = doneSet.has(x.id);
     if (SKILL.has(x.id) && !known) sc -= 5;
+    if (newbie && !known && NEWBIE_HARD.has(x.id)) sc -= 4;   // harder to learn: an RDL or goblet squat first
     if (chosen.some(c => c.id === x.id)) sc -= 4;
     if (older.has(x.id)) sc -= 1; else if (known){ sc += .75; why.push("you've done it before"); }
     if (old){
@@ -3262,6 +3269,11 @@ function planNext(opt){
       }
       if (!s.cands.length && s.old) s.cands = [keep(s)]; if (s.cands.length) take(s, di); });
   days.forEach(d => { d.items = d.items.filter(s => s.cands.length); });
+  // a full-body day keeps its lower-body compound, its push and its pull: angle coverage never turns the only one into
+  // a leg extension or a fly
+  const roleOf = q => q.kl === "iso" ? null : ["Quads","Hamstrings","Glutes"].includes(q.m) && ["squat","lunge","hinge"].includes(q.pat) ? "legs"
+    : (q.m === "Chest" && q.pat === "hpush") || (q.m === "Shoulders" && q.pat === "vpush") ? "push" : q.m === "Back" && ["hpull","vpull"].includes(q.pat) ? "pull" : null;
+  const soleRole = o => { const d = days[o.di], r = roleOf(o.s); return !!r && ["legs","push","pull"].every(k => d.items.some(q => roleOf(q) === k)) && d.items.filter(q => roleOf(q) === r).length === 1; };
   // 6. make sure each muscle is trained from its key angles (a press and a fly, a pulldown and a row, and so on)
   Object.keys(COVER).forEach(m => {
     const slots = days.flatMap((d, di) => d.items.map(s => ({ s, di }))).filter(o => o.s.m === m), cn = COVER_N[m] || [0];
@@ -3270,7 +3282,7 @@ function planNext(opt){
       const angle = o => angleOf(exById(o.s.cands[0].id)), count = {};
       if (slots.some(o => angle(o) === a)) return;
       slots.forEach(o => { count[angle(o)] = (count[angle(o)] || 0) + 1; });
-      const o = slots.filter(o => count[angle(o)] > 1).sort((p, q) => KRANK[q.s.kl] - KRANK[p.s.kl] || q.s.pos - p.s.pos)[0];
+      const o = slots.filter(o => count[angle(o)] > 1 && !soleRole(o)).sort((p, q) => KRANK[q.s.kl] - KRANK[p.s.kl] || q.s.pos - p.s.pos)[0];
       if (!o) return;
       const ci = chosen.findIndex(c => c.id === o.s.cands[0].id && c.di === o.di), was = ci >= 0 ? chosen.splice(ci, 1)[0] : null;
       const kl0 = o.s.kl; o.s.kl = kindFor(m, a);
