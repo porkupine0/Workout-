@@ -1275,7 +1275,8 @@ function splitOf(tpl, ctx){
 function targetFor(tpl, ctx){
   const t = targetForBase(tpl, ctx);
   // only on the normal path: pain, step-backs, stalls, layoffs, easy weeks and rough days keep their own rules
-  if (!t || t.flag || !["same", "up"].includes(t.kind) || ctx.intro || ctx.light || ctx.easy || ctx.ready === "rough" || ctx.ready === "off") return t;
+  // (a flat-reps test is overruled: dropping the weight to stay in range says the top weight wasn't light)
+  if (!t || (t.flag && t.flag !== "test") || !["same", "up"].includes(t.kind) || ctx.intro || ctx.light || ctx.easy || ctx.ready === "rough" || ctx.ready === "off") return t;
   const sp = splitOf(tpl, ctx); if (!sp) return t;
   const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12), gr = granFor(ex), bs = baseOf(ex);
   const rir = klass(ex) === "heavy" && ctx.rir[0] < 1 ? [1, 2] : ctx.rir;
@@ -1285,10 +1286,11 @@ function targetFor(tpl, ctx){
     const w = Math.min(sp.W, roundTo(sp.L + stepFor(ex, sp.L), gr));
     if (w > sp.L){ Ln = w; const e1 = e1From(sp.L + bs, sp.low[0] + 1), r0 = Math.max(lo, Math.min(hi, rtfAt(e1, w + bs) - rir[1])); lowR = sp.low.map((_, k) => Math.max(lo - (k ? 1 : 0), r0 - k)); }
   }
+  if (n <= sp.a && Ln === sp.L) return t;   // fewer sets today than top sets last time: the lighter sets don't come into it
   const ws = Array.from({ length:n }, (_, k) => k < sp.a ? sp.W : Ln);
-  const reps = ws.map((_, k) => k < sp.a ? topR[k] : lowR[k - sp.a] != null ? lowR[k - sp.a] : Math.max(lo - 1, lowR[lowR.length - 1] - (k - sp.a - lowR.length + 1)));
+  const reps = ws.map((_, k) => k < sp.a ? topR[k] : lowR[k - sp.a] != null ? lowR[k - sp.a] : lowR[lowR.length - 1] - (k - sp.a - lowR.length + 1)).map((r, k) => Math.max(k ? lo - 1 : lo, r));   // at least the bottom of the range, as the usual rule asks
   const W = fmtW(sp.W), Lw = fmtW(sp.L);
-  if (Ln === sp.W || ws.every(w => w === sp.W)) return { kind:"up", w:sp.W, reps, why:`Your ${Lw} sets reached ${hi}, so every set is at ${W} today. Once they're all in range there, the weight goes up as usual.` };
+  if (Ln === sp.W) return { kind:"up", w:sp.W, reps, why:`Your ${Lw} sets reached ${hi}, so every set is at ${W} today. Once they're all in range there, the weight goes up as usual.` };
   const why = Ln > sp.L ? `Your ${Lw} sets reached ${hi}: those go up to ${fmtW(Ln)}. ${W} first, then ${fmtW(Ln)}.`
     : `Like ${ref0Ago(tpl, ctx)}: ${W} first, then ${Lw} to stay in range, a rep more at each weight.${topR.every(r => r >= hi) ? ` Set 1 holds at ${hi} until the ${Lw} sets catch up.` : ""} The ${Lw} sets move up once they reach ${hi}; the top weight goes up once every set is on it.`;
   return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };

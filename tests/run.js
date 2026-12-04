@@ -43,6 +43,9 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   t = await T(PD, [S([150,11],[130,12],[130,11])]); ok(JSON.stringify(t.ws) === '[150,135,135]', 'split: lighter sets move up one step, not past the top', JSON.stringify(t));
   t = await T(DBP, [S([80,10],[75,10,null],[75,9])], { ready:'rough' }); ok(!t.ws, 'split: a rough day keeps its own rule', JSON.stringify(t));
   t = await T(DBP, [{ s:[[80,10],[75,10],[75,9]], pain:true }]); ok(!t.ws && t.kind === 'deload', 'split: pain keeps its own rule', JSON.stringify(t));
+  t = await T(DBP, [S([80,10],[80,9],[75,10])], {}, { sets:2 }); ok(!t.ws && t.kind !== 'up', 'split: fewer sets today than top sets keeps the usual rule', JSON.stringify(t));
+  t = await T(DBP, [S([80,6],[75,10],[75,9])]); ok(JSON.stringify(t.ws) === '[80,75,75]' && t.reps[0] >= 8 && t.reps.every(r => r >= 7), 'split: reps never under the range floor', JSON.stringify(t));
+  t = await T(DBP, [S([80,10],[80,10],[75,10])]); ok(t.w === 80 && JSON.stringify(t.ws) === '[80,80,75]' && t.flag !== 'test', 'split: two flat top sets then a drop does not test a jump', JSON.stringify(t));
   const spl = await p.evaluate(() => { const F = lib().find(e => e.n === 'Dumbbell Bench Press'), W = 7*864e5, out = {}; expoCache.key = Math.random();
     state.sessions = [{ id:'z', dayId:'d1', start:Date.now()-W-3600e3, end:Date.now()-W, items:[{ ex:F.id, sets:[['80','10'],['75','10'],['75','9']].map(([w, r]) => ({ w, r, done:true })) }] }];
     state.sessions[0].items[0].sets[1].tag = 'D'; expoCache.key = Math.random(); out.dTag = !targetFor({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }).ws; delete state.sessions[0].items[0].sets[1].tag; expoCache.key = Math.random();

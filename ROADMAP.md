@@ -142,4 +142,4 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - `target.ws` is converted by `convertUnits`, cleaned in `cleanState`, used by the set prefill, `targetLine` and `hitTarget`, and dropped when a hotel day caps the dumbbells.
 - Research (search summaries): dropping load to stay in range gave the same growth and 10RM as a fixed load, with lower effort ratings (2018 load-reduction trial, 21 people, arms); pyramid schemes match straight sets (2023 review); adding reps counts like adding load (Plotkin 2022). No trial tests this exact heavy-then-lighter pattern.
 
-**Known limits:** three or more different weights, or a lighter set before the top one, fall back to the old single-weight rule.
+**Known limits:** three or more different weights, or a lighter set before the top one, fall back to the old single-weight rule. Stall advice (push, rest, pair, late, cut) still asks for the top weight on every set. A flat-reps test is overruled by the split (dropping the weight says the top weight was not light).
