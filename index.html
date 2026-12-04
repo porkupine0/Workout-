@@ -727,7 +727,7 @@ function convertUnits(to){
     const x = +(Math.round(parseFloat(v) * (mul || f) / step) * step).toFixed(2);
     O[path] = o && o.u === from && o.c != null && +o.c === parseFloat(v) ? o : { u:from, v:typeof v === "string" ? v : +v };
     O[path].c = x; obj[key] = typeof v === "string" ? String(x) : x; };
-  const item = (it, p) => { (it.sets || []).forEach((q, k) => cv(q, "w", `${p}.${k}`, .5)); if (it.target){ cv(it.target, "w", p + ".t", .5); if (it.target.from != null) cv(it.target, "from", p + ".f", .5); } if (it.back && it.back.w !== "") cv(it.back, "w", p + ".b", .5); };
+  const item = (it, p) => { (it.sets || []).forEach((q, k) => cv(q, "w", `${p}.${k}`, .5)); if (it.target){ cv(it.target, "w", p + ".t", .5); if (Array.isArray(it.target.ws)) it.target.ws.forEach((_, k) => cv(it.target.ws, k, `${p}.ws${k}`, .5)); if (it.target.from != null) cv(it.target, "from", p + ".f", .5); } if (it.back && it.back.w !== "") cv(it.back, "w", p + ".b", .5); };
   state.sessions.forEach(x => x.items.forEach((it, i) => item(it, `s.${x.id}.${i}`))); if (state.active) state.active.items.forEach((it, i) => item(it, `a.${state.active.id}.${i}`));
   ["base","steps"].forEach(k => Object.keys(state[k] || {}).forEach(id => cv(state[k], id, `${k}.${id}`, .25)));
   (state.trips || []).forEach(tr => { if (tr.kit) cv(tr.kit, "db", `trip.${tr.id}`, .5); }); if (tripDraft && tripDraft.kit) cv(tripDraft.kit, "db", "trip.draft", .5);
@@ -791,7 +791,7 @@ function cleanState(st){
   const cleanTempo = t => { if (!t || typeof t !== "object") return null; const p = Math.max(0, Math.min(5, Math.round(numOr(t.p, 0)))), n = Math.max(0, Math.min(6, Math.round(numOr(t.n, 0)))); return p || n ? { p, n } : null; };
   const itemFix = it => { if (it.tempo != null){ it.tempo = cleanTempo(it.tempo); if (!it.tempo) delete it.tempo; } if (it.pre != null && (typeof it.pre !== "object" || !Array.isArray(it.pre.r) || !Array.isArray(it.pre.reps))) delete it.pre; if (it.pre && !it.tempo) delete it.pre;
     (it.sets || []).forEach(setFix); ["lo","hi","rest","targetSets"].forEach(k => { if (it[k] != null) it[k] = numOr(it[k], undefined); });
-    if (it.target && typeof it.target === "object"){ if (it.target.w !== "") it.target.w = numOr(it.target.w, ""); if (Array.isArray(it.target.reps)) it.target.reps = it.target.reps.map(r => typeof r === "number" ? r : String(r).replace(/[^\d.:]/g, "")); } };
+    if (it.target && typeof it.target === "object"){ if (it.target.ws != null){ if (Array.isArray(it.target.ws) && it.target.ws.length && it.target.ws.every(v => isFinite(+v) && +v >= 0)) it.target.ws = it.target.ws.map(Number); else delete it.target.ws; } if (it.target.w !== "") it.target.w = numOr(it.target.w, ""); if (Array.isArray(it.target.reps)) it.target.reps = it.target.reps.map(r => typeof r === "number" ? r : String(r).replace(/[^\d.:]/g, "")); } };
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
   (st.days || []).forEach(d => { d.name = cleanName(d.name, 40); });
@@ -890,7 +890,7 @@ function dayLabel(ex, ws){ const v = Math.round(dayScore(ex, ws)); return loaded
 // hotel workouts, so 3x25 on light hotel dumbbells can't take (or hide) a home record.
 function prHistory(exId, before, away){
   const ex = exById(exId), out = { sets:[], n:0, day:0 }, hotel = away != null ? !!away : !!(state.active && state.active.away);
-  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws)); }); });
+  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws.filter(q => q.tag !== "D"))); }); });
   return out;
 }
 // the records a set breaks against the earlier sets in `prior`, biggest first, as labels like "Rep PR: 185×9"
@@ -917,7 +917,8 @@ function itemPRs(ex, sets, hist){
   const ws = workSets(sets).filter(q => !q.tp), seen = [], got = {};
   ws.forEach(q => { setPRs(ex, q, hist.sets.concat(seen)).forEach(l => { got[l.split(":")[0]] = l; }); seen.push(q); });
   const out = Object.values(got);
-  if (ex.t !== "time" && hist.day > 0 && dayScore(ex, ws) > hist.day) out.push(dayLabel(ex, ws));
+  const nd = ws.filter(q => q.tag !== "D");   // a burnout set doesn't make a best day
+  if (ex.t !== "time" && hist.day > 0 && dayScore(ex, nd) > hist.day) out.push(dayLabel(ex, nd));
   return out;
 }
 // most reps at each weight, keeping only weights where you beat everything heavier (or with less assistance)
@@ -1103,7 +1104,7 @@ function hotelFit(a, day, tr){
   a.items.forEach((it, i) => { const tpl = day.items[i] || {}, x = exById(it.ex), notes = [];
     if (tpl.why) notes.push(tpl.why.charAt(0).toUpperCase() + tpl.why.slice(1) + ".");
     if (x.e === "DB" && cap && num(it.target.w) > cap){
-      it.lo = Math.max(it.lo || 8, 12); it.hi = 30; it.target = { ...it.target, w:cap, reps:it.target.reps.map(() => ""), kind:"same" };
+      it.lo = Math.max(it.lo || 8, 12); it.hi = 30; it.target = { ...it.target, w:cap, reps:it.target.reps.map(() => ""), kind:"same" }; delete it.target.ws;
       it.sets.forEach(q => { q.w = String(cap); q.r = ""; });
       it.target.why = `Hotel: ${fmtW(cap)} is the heaviest here. Do 12–30 reps and stop 1–2 short of failure.`;
       notes.push(`Light weights keep building muscle when the sets end close to failure. Strength on your heavy lifts may dip a little and comes back within a session or two.`);
@@ -1209,14 +1210,16 @@ function exposuresRaw(exId){
   const awayOK = !!(state.active && state.active.away);   // hotel workouts only count inside another hotel workout
   state.sessions.forEach(s => { if (s.away && !awayOK) return; const it = s.items.find(x => x.ex === exId); if (!it) return; const work = it.sets.filter(x => x.done && x.tag !== "W" && !x.tp); if (!work.length) return;
     // a build-week 4th set doesn't count as "more total work" for progress, so it can't hide a stall
-    const score = perfScore(work, ex), day = dayScore(ex, it.extra && work.length > 3 ? work.slice(0, -1) : work);
+    // a light burnout or drop set (tagged D) doesn't count as more total work or a record either, so it can't hide a stall
+    const core = work.some(q => q.tag !== "D") ? work.filter(q => q.tag !== "D") : work;
+    const score = perfScore(work, ex), day = dayScore(ex, it.extra && core.length > 3 ? core.slice(0, -1) : core);
     let improved = !prior.length || score > bestScore * 1.005 || (ex.t !== "time" && day > bestDay);
-    if (!improved){ const seen = []; improved = work.some(q => { const hit = setPRs(ex, q, prior.concat(seen)).length > 0; seen.push(q); return hit; }); }
+    if (!improved){ const seen = []; improved = core.some(q => { const hit = setPRs(ex, q, prior.concat(seen)).length > 0; seen.push(q); return hit; }); }
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
       back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
-    prior.push(...work); bestScore = Math.max(bestScore, score); bestDay = Math.max(bestDay, day); });
+    prior.push(...core); bestScore = Math.max(bestScore, score); bestDay = Math.max(bestDay, day); });
   return out;
 }
 // What happened in a block: each exercise's change from its first to its last sessions, and each muscle's sets and trend
@@ -1256,7 +1259,47 @@ const roundTo = (w, st) => Math.max(st, Math.round(w / st) * st);
 // when there is one, otherwise the latest session. Two sessions down in a row slows it. Three with no progress of any
 // kind gets a diagnosis, one fix at a time: push harder (3+ reps left), rest fully (short rests), move it earlier
 // (late in the workout), then a 10% reset. Stalling again after the reset suggests a swap. Rough or off days don't count.
+// ---- Top weight first, then one lighter weight ----
+// Like going 80 x 10 and then 75s to stay in range (the next dumbbell down). Next time follows the same layout, a rep
+// more at each weight. The lighter sets move up a step once they reach the top of the range (never past the top weight),
+// and the top weight only goes up once every set is on it, so the sets come back to one weight. Dropping the load to
+// stay in range grows muscle about the same as a fixed load (2018 load-reduction trial; 2023 pyramid review; adding reps
+// counts like adding load, Plotkin 2022; search summaries).
+function splitOf(tpl, ctx){
+  const ex = exById(tpl.ex); if (ex.t === "time" || isAssisted(ex)) return null;
+  const H = exposures(tpl.ex); if (!H.length) return null;
+  const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;   // the same workout targetFor reads
+  if (Date.now() - latest.at >= 21*dayMs) return null;
+  const nd = ref.work.filter(q => q.tag !== "D"), work = ref.extra && nd.length > 3 ? nd.slice(0, -1) : nd, ws = work.map(q => num(q.w) || 0), W = ws[0];
+  const a = ws.findIndex(w => w !== W); if (!(W > 0) || a < 1) return null;
+  const L = ws[a]; if (!(L > 0 && L < W) || ws.slice(a).some(w => w !== L)) return null;
+  return { W, L, a, top:work.slice(0, a).map(q => num(q.r) || 0), low:work.slice(a).map(q => num(q.r) || 0) };
+}
 function targetFor(tpl, ctx){
+  const t = targetForBase(tpl, ctx);
+  // only on the normal path: pain, step-backs, stalls, layoffs, easy weeks and rough days keep their own rules
+  // (a flat-reps test is overruled: dropping the weight to stay in range says the top weight wasn't light)
+  if (!t || (t.flag && t.flag !== "test") || !["same", "up"].includes(t.kind) || ctx.intro || ctx.light || ctx.easy || ctx.ready === "rough" || ctx.ready === "off") return t;
+  const sp = splitOf(tpl, ctx); if (!sp) return t;
+  const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12), gr = granFor(ex), bs = baseOf(ex);
+  const rir = klass(ex) === "heavy" && ctx.rir[0] < 1 ? [1, 2] : ctx.rir;
+  const topR = sp.top.map(r => Math.min(hi, r + 1));
+  let Ln = sp.L, lowR = sp.low.map(r => Math.min(hi, r + 1));
+  if (sp.low[0] >= hi && sp.low.every(r => r >= lo - 1)){   // the lighter sets are ready: one step up, never past the top weight
+    const w = Math.min(sp.W, roundTo(sp.L + stepFor(ex, sp.L), gr));
+    if (w > sp.L){ Ln = w; const e1 = e1From(sp.L + bs, sp.low[0] + 1), r0 = Math.max(lo, Math.min(hi, rtfAt(e1, w + bs) - rir[1])); lowR = sp.low.map((_, k) => Math.max(lo - (k ? 1 : 0), r0 - k)); }
+  }
+  if (n <= sp.a && Ln === sp.L) return t;   // fewer sets today than top sets last time: the lighter sets don't come into it
+  const ws = Array.from({ length:n }, (_, k) => k < sp.a ? sp.W : Ln);
+  const reps = ws.map((_, k) => k < sp.a ? topR[k] : lowR[k - sp.a] != null ? lowR[k - sp.a] : lowR[lowR.length - 1] - (k - sp.a - lowR.length + 1)).map((r, k) => Math.max(k ? lo - 1 : lo, r));   // at least the bottom of the range, as the usual rule asks
+  const W = fmtW(sp.W), Lw = fmtW(sp.L);
+  if (Ln === sp.W) return { kind:"up", w:sp.W, reps, why:`Your ${Lw} sets reached ${hi}, so every set is at ${W} today. Once they're all in range there, the weight goes up as usual.` };
+  const why = Ln > sp.L ? `Your ${Lw} sets reached ${hi}: those go up to ${fmtW(Ln)}. ${W} first, then ${fmtW(Ln)}.`
+    : `Like ${ref0Ago(tpl, ctx)}: ${W} first, then ${Lw} to stay in range, a rep more at each weight.${topR.every(r => r >= hi) ? ` Set 1 holds at ${hi} until the ${Lw} sets catch up.` : ""} The ${Lw} sets move up once they reach ${hi}; the top weight goes up once every set is on it.`;
+  return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };
+}
+const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? "last time" : "last week"; };
+function targetForBase(tpl, ctx){
   const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12);
   // big barbell lifts stop at least 1–2 reps short even in the hardest week: going closer adds fatigue and risk for
   // little strength gain (Robinson 2024)
@@ -1412,7 +1455,7 @@ function hitTarget(it){
   const t = it.target, ex = exById(it.ex), work = it.sets.filter(x => x.done && x.tag !== "W");
   if (!t || t.kind === "new" || work.length < t.reps.length) return false;
   if (ex.t === "time") return t.reps.every((r, k) => (parseTime(work[k].r) || 0) >= (parseTime(r) || 0));
-  return t.reps.every((r, k) => (num(work[k].r) || 0) >= (+r || 0) && (t.w === "" || (num(work[k].w) || 0) >= +t.w));
+  return t.reps.every((r, k) => (num(work[k].r) || 0) >= (+r || 0) && (t.w === "" || (num(work[k].w) || 0) >= +(t.ws && t.ws[k] != null ? t.ws[k] : t.w)));
 }
 
 // ---------- body: weight, waist, protein & progress photos ----------
@@ -2449,13 +2492,14 @@ function sessionView(){
     const hint = it.target ? "" : overloadHint(it);
     const ssPrev = xi > 0 && a.items[xi-1].ss, inSS = it.ss || ssPrev;
     const rows = it.sets.map((s, si) => `<div class="setrow ${s.done?"done":""}">
-        <button class="sn num tagbtn ${s.tag?"tg-"+s.tag:""}" data-act="tag" data-x="${xi}" data-s="${si}" id="tag-${xi}-${si}" aria-label="Set ${si+1} type: ${s.tag?TAGS[s.tag]:"working set"}. Tap to change">${s.tag||si+1}</button>
+        <button class="sn num tagbtn ${s.tag?"tg-"+s.tag:""}" data-act="tag" data-x="${xi}" data-s="${si}" id="tag-${xi}-${si}" aria-label="Set ${si+1} type: ${s.tag?TAGS[s.tag]:"working set"}. Tap to change">${s.tag||it.sets.slice(0, si + 1).filter(q => q.tag !== "W").length}</button>
         ${isT ? `<input type="text" inputmode="numeric" id="w-${xi}-${si}" data-f="w" data-x="${xi}" data-s="${si}" value="${esc(s.w)}" placeholder="${U()} (opt.)" autocomplete="off" aria-label="Set ${si+1} added weight">
                  <input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="r" data-x="${xi}" data-s="${si}" value="${esc(s.r)}" placeholder="m:ss" autocomplete="off" aria-label="Set ${si+1} time">`
                : `<input type="text" inputmode="decimal" id="w-${xi}-${si}" data-f="w" data-x="${xi}" data-s="${si}" value="${esc(s.w)}" placeholder="${ex.e==="BW"?"BW":U()}" autocomplete="off" aria-label="Set ${si+1} weight">
                  ${isUni(ex) ? `<span class="lr"><input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="rl" data-x="${xi}" data-s="${si}" value="${esc(s.rl != null ? s.rl : s.r)}" placeholder="L" autocomplete="off" aria-label="Set ${si+1} left reps"><input type="text" inputmode="numeric" id="rr-${xi}-${si}" data-f="rr" data-x="${xi}" data-s="${si}" value="${esc(s.rr != null ? s.rr : s.r)}" placeholder="R" autocomplete="off" aria-label="Set ${si+1} right reps"></span>`
                  : `<input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="r" data-x="${xi}" data-s="${si}" value="${esc(s.r)}" placeholder="${it.lo&&it.hi?`${it.lo}-${it.hi}`:"reps"}" autocomplete="off" aria-label="Set ${si+1} reps">`}`}
         <button class="ck" data-act="done" data-x="${xi}" data-s="${si}" id="ck-${xi}-${si}" aria-pressed="${s.done}" aria-label="Set ${si+1} done">✓</button>
+        ${s.tag === "W" && !s.done && it.sets.length > 1 ? `<span class="setmeta"><button class="small ghost" data-act="rmWU" data-x="${xi}" data-s="${si}" id="rmwu-${xi}-${si}" aria-label="Remove warm-up set ${si+1}" style="padding:4px 10px;min-height:0">✕ Skip this warm-up</button></span>` : ""}
         ${s.done ? `<span class="setmeta num">${s.rest!=null?`rested ${fmtTime(s.rest)}`:""}${s.pr?`${s.rest!=null?" · ":""}<b>🏆 ${s.pr===true?"New PR!":esc(s.pr)}</b>`:""}
           ${s.tag!=="W"&&!isT?`<span class="rir" role="group" aria-label="Reps in reserve"><span class="rl">RIR</span>${[0,1,2,3,4].map(v=>`<button data-act="rir" data-x="${xi}" data-s="${si}" data-v="${v}" id="rir-${xi}-${si}-${v}" aria-pressed="${s.rir===v}">${v===4?"4+":v}</button>`).join("")}</span>`:""}</span>` : ""}
       </div>`).join("");
@@ -2531,6 +2575,8 @@ function calBox(it, ex, xi){
 const calTarget = it => { const r = it.target && it.target.reps ? num(it.target.reps[it.sets.length - 1]) : 0; return r || it.hi || 12; };
 function targetLine(it, ex){
   const t = it.target, n = it.targetSets || t.reps.length, reps = t.reps.slice(0, n).some(r => r !== "" && r != null) ? t.reps.slice(0, n) : [`${it.lo || 8}–${it.hi || 12}`];   // no rep target: show the range
+  const grp = t.ws && t.ws.length && t.kind !== "new" && ex.t !== "time" ? reps.map((r, k) => [t.ws[k] != null ? t.ws[k] : t.ws[t.ws.length - 1], r]).reduce((g, [w, r]) => { const L = g[g.length - 1]; if (L && L.w === w) L.r.push(r); else g.push({ w, r:[r] }); return g; }, []) : null;
+  if (grp && grp.length > 1) return `<div class="tgt ${t.kind}"><b>🎯 Today: ${esc(grp.map(q => `${q.w} ${U()} × ${q.r.join(", ")}`).join(", then "))}</b>${t.why ? `<span>${esc(t.why)}</span>` : ""}</div>`;
   const what = t.kind === "new" ? "find your weight" : ex.t === "time" ? `${reps.join(", ")}${t.w ? ` with ${t.w} ${U()}` : ""}` : t.w !== "" ? `${t.w} ${U()} × ${reps.join(", ")}` : `${reps.join(", ")} reps`;
   return `<div class="tgt ${t.kind}"><b>🎯 Today: ${esc(what)}</b>${t.why ? `<span>${esc(t.why)}</span>` : ""}</div>`;
 }
@@ -4211,8 +4257,8 @@ function buildSessionItem(tpl, ctx, exactSets){
   ctx = ctx || sessionCtx(state.active ? state.active.dayId : null);
   const ex = exById(tpl.ex), n = (ctx.intro || ctx.lighter || ctx.easy) && !exactSets && (tpl.sets || 3) > 2 ? (tpl.sets || 3) - 1 : (tpl.sets || 3);
   const t = targetFor({ ...tpl, sets:n }, ctx), last = lastPerf(tpl.ex), lw = last && last.work.length ? String(last.work[0].w || "") : "";
-  const sets = Array.from({length:n}, (_,k) => ({ w: t.w !== "" ? String(t.w) : (t.kind === "new" ? "" : lw), r: t.reps[k] !== "" && t.reps[k] != null ? String(t.reps[k]) : "", done:false }));
-  return { ex:tpl.ex, sets, targetSets:n, lo:tpl.lo, hi:tpl.hi, rest:tpl.rest || DEFAULTS[klass(ex)].rest, ss:!!tpl.ss, target:{ w:t.w, reps:t.reps, kind:t.kind, why:t.why, ...(t.flag ? { flag:t.flag } : {}), ...(t.from != null ? { from:t.from, fromReps:t.fromReps } : {}) } };
+  const sets = Array.from({length:n}, (_,k) => ({ w: t.ws ? String(t.ws[k] != null ? t.ws[k] : t.ws[t.ws.length - 1]) : t.w !== "" ? String(t.w) : (t.kind === "new" ? "" : lw), r: t.reps[k] !== "" && t.reps[k] != null ? String(t.reps[k]) : "", done:false }));
+  return { ex:tpl.ex, sets, targetSets:n, lo:tpl.lo, hi:tpl.hi, rest:tpl.rest || DEFAULTS[klass(ex)].rest, ss:!!tpl.ss, target:{ w:t.w, ...(t.ws ? { ws:t.ws } : {}), reps:t.reps, kind:t.kind, why:t.why, ...(t.flag ? { flag:t.flag } : {}), ...(t.from != null ? { from:t.from, fromReps:t.fromReps } : {}) } };
 }
 // ---------- Build weeks ----------
 // Planned volume: from week 3 of a block (4+ weeks long), one exercise a day gets a 4th set; from week 4, two.
@@ -4564,6 +4610,7 @@ document.addEventListener("click", e => {
     case "ssFixApply": { if (ssFix && ssFix.res && ssFix.res.items){ state.days[ssFix.d].items = ssFix.res.items; showToast("Pairs updated. Your next workout uses them."); } ssFix = null; save(); render(); break; }
     case "swapMode": state.swapMode = b.dataset.v; save(); render(); break;
     case "addSet": { const it = state.active.items[x], l = it.sets[it.sets.length-1]; it.sets.push({ w:l?l.w:"", r:l?l.r:"", done:false }); save(); render(); break; }
+    case "rmWU": { const it = state.active.items[x], si = +b.dataset.s, q = it.sets[si]; if (q && q.tag === "W" && !q.done && it.sets.length > 1){ it.sets.splice(si, 1); if (!it.sets.some(z => z.tag === "W")) delete it.wu; save(); render(); } break; }   // one warm-up is enough some days
     case "rmSet": { const it = state.active.items[x], drop = () => { if (it.sets.length > 1) it.sets.pop(); save(); render(); };
       if (it.sets.length > 1 && it.sets[it.sets.length - 1].done) confirmThen("rmset" + x, drop); else drop(); break; }
     case "restTap": { const it = state.active.items[x]; startTimer(it.rest, exById(it.ex).n); save(); render(); break; }
