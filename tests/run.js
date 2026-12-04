@@ -35,6 +35,26 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   t = await T('Back Squat', [S([225,8],[225,7],[225,6])], { rir:[0,1], week:5 }, { lo:5, hi:8 }); ok(t.kind === 'up' && t.w === 235, 'squat +10', t);
   t = await T('Lateral Raise', [S([15,12],[15,11],[15,10])]); ok(t.kind === 'same', 'big isolation jump waits', t);
   t = await T('Assisted Pull-Up', [S([50,12],[50,12],[50,12])]); ok(t.kind === 'up' && t.w === 45, 'assisted: less help', t);
+  // top weight first, then one lighter weight (the next dumbbell down): follow the layout, converge to one weight
+  const DBP = 'Dumbbell Bench Press';
+  t = await T(DBP, [{ s:[[80,10,1],[75,10,1],[75,9,0],[75,6,0]], extra:true }]); ok(JSON.stringify(t.ws) === '[80,75,75]' && t.reps.join() === '11,11,10' && t.w === 80, 'split: 80 then 75s gives 80x11, 75x11, 75x10', JSON.stringify(t));
+  t = await T(PD, [S([150,12],[130,10],[130,9])]); ok(t.w === 150 && JSON.stringify(t.ws) === '[150,130,130]' && t.kind === 'same', 'split: one top set at 12 does not jump every set', JSON.stringify(t));
+  t = await T(DBP, [S([80,12],[75,12],[75,11])]); ok(t.w === 80 && !t.ws && t.kind === 'up' && t.reps[0] === 12, 'split: lighter sets ready, every set moves to the top weight', JSON.stringify(t));
+  t = await T(PD, [S([150,11],[130,12],[130,11])]); ok(JSON.stringify(t.ws) === '[150,135,135]', 'split: lighter sets move up one step, not past the top', JSON.stringify(t));
+  t = await T(DBP, [S([80,10],[75,10,null],[75,9])], { ready:'rough' }); ok(!t.ws, 'split: a rough day keeps its own rule', JSON.stringify(t));
+  t = await T(DBP, [{ s:[[80,10],[75,10],[75,9]], pain:true }]); ok(!t.ws && t.kind === 'deload', 'split: pain keeps its own rule', JSON.stringify(t));
+  const spl = await p.evaluate(() => { const F = lib().find(e => e.n === 'Dumbbell Bench Press'), W = 7*864e5, out = {}; expoCache.key = Math.random();
+    state.sessions = [{ id:'z', dayId:'d1', start:Date.now()-W-3600e3, end:Date.now()-W, items:[{ ex:F.id, sets:[['80','10'],['75','10'],['75','9']].map(([w, r]) => ({ w, r, done:true })) }] }];
+    state.sessions[0].items[0].sets[1].tag = 'D'; expoCache.key = Math.random(); out.dTag = !targetFor({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }).ws; delete state.sessions[0].items[0].sets[1].tag; expoCache.key = Math.random();
+    const it = buildSessionItem({ ex:F.id, sets:3, lo:8, hi:12 }, { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] }, true); out.pre = it.sets.map(q => q.w).join();
+    out.line = targetLine(it, F); it.sets.forEach((q, k) => { q.r = String(it.target.reps[k]); q.done = true; }); out.hit = hitTarget(it); it.sets[1].w = '70'; out.miss = !hitTarget(it); it.sets[1].w = '75';
+    state.active = { id:'a1', items:[it] }; convertUnits('kg'); state.units = 'kg'; out.kg = JSON.stringify(it.target.ws); convertUnits('lb'); state.units = 'lb'; out.back = JSON.stringify(it.target.ws);
+    const c = JSON.parse(JSON.stringify({ active:{ items:[it] }, sessions:[] })); cleanState(c); out.clean = JSON.stringify(c.active.items[0].target.ws);
+    const bad = JSON.parse(JSON.stringify({ active:{ items:[{ ex:F.id, sets:[], target:{ w:80, ws:['x'], reps:[] } }] }, sessions:[] })); cleanState(bad); out.bad = bad.active.items[0].target.ws === undefined;
+    state.active = null; state.sessions = []; return out; });
+  ok(spl.dTag, 'split: a set tagged D keeps the old single-weight rule', JSON.stringify(spl));
+  ok(spl.pre === '80,75,75' && /80 lb × 11, then 75 lb × 11, 10/.test(spl.line) && spl.hit && spl.miss, 'split: sets prefill per weight, the line shows both, the target check uses each weight', JSON.stringify(spl));
+  ok(spl.back === '[80,75,75]' && spl.kg !== spl.back && spl.clean === '[80,75,75]' && spl.bad, 'split: per-set weights survive a unit switch and a backup; bad values are dropped', JSON.stringify(spl));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
   const bounce = await p.evaluate(() => {
     const F = n => lib().find(e => e.n === n).id, W = 7*864e5, ex = exById(F('Chest-Supported Dumbbell Row')); let e1 = 100 * (1 + 13/30), boxes = 0, ws = [];
