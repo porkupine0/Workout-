@@ -77,9 +77,9 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   const pm = await p.evaluate(() => { const fails = [], old = { s:state.sessions, d:state.days, b:state.block, bl:state.blocks, g:JSON.stringify(state.goals) }, ALLG = GEAR.map(g => g[0]);
     const role = x => { const pt = patternOf(x); return ['squat','lunge','hinge','dead'].includes(pt) && ['Quads','Hamstrings','Glutes'].includes(x.m) ? 'legs' : ['hpush','vpush','dip'].includes(pt) ? 'push' : ['hpull','vpull'].includes(pt) ? 'pull' : null; };
     let sch = null;
-    for (const where of ['full','db','bw']) for (const exp of ['new','mid']) for (const days of [2,3]) {
+    for (const where of ['full','home','db','bw']) for (const exp of ['new','mid']) for (const days of [2,3]) {
       state.sessions = []; state.blocks = []; state.days = []; state.block = { id:'b', n:1, start:Date.now(), weeks:6, intro:true, scheme:0 };
-      Object.assign(state.goals, { goal:'muscle', exp, where, split:'full', minutes:60, priority:[], looks:[], ssPref:'time', noGear:where === 'full' ? [] : ALLG.filter(k => k !== 'pullbar') });
+      Object.assign(state.goals, { goal:'muscle', exp, where, split:'full', minutes:60, priority:[], looks:[], ssPref:'time', noGear:where === 'full' ? [] : gearGates(where) });
       const P = planNext({ days, seed:0, first:true }), eqs = WHERE_EQ[where] ? new Set(WHERE_EQ[where].split(' ')) : null, ids = [], key = where + '/' + exp + '/' + days;
       if (where === 'full' && exp === 'new' && days === 3) sch = P.schemeIdx;
       P.days.forEach(d => { const xs = d.items.map(q => exById(q.cands[0].id)); ids.push(...xs.map(x => x.id));
@@ -97,12 +97,12 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     const card = !!document.getElementById('planFirst'); click('planFirst');
     const split0 = state.goals.split; click('g-exp-new'); click('g-where-db'); const chipsDb = [...document.querySelectorAll('[id^="gg-"]')].map(e => e.id.slice(3) + ':' + e.getAttribute('aria-pressed')).join(','); click('rvd-3');
     const shown = document.getElementById('rvStart').innerText; click('rvStart');
-    const names = state.days.flatMap(d => d.items.map(i => exById(i.ex)));
-    const r = { card, split0, shown, n:state.block.n, intro:state.block.intro, weeks:state.block.weeks, blocks:state.blocks.length, days:state.days.length, review:review === null,
+    const split1 = state.goals.split; const names = state.days.flatMap(d => d.items.map(i => exById(i.ex)));
+    const r = { card, split0, split1, shown, n:state.block.n, intro:state.block.intro, weeks:state.block.weeks, blocks:state.blocks.length, days:state.days.length, review:review === null,
       chipsDb, bar:names.filter(x => labelOf(x).gear.length).map(x => x.n), kit:names.filter(x => !WHERE_EQ.db.split(' ').includes(x.e)).map(x => x.n), sets:Math.max(...state.days.flatMap(d => d.items.map(i => i.sets))) };
     state.days = []; render(); click('planFirst'); r.reopened = !!review; state.days = [{ id:'t', name:'T', items:[] }]; render(); r.stale = review === null;
     state = JSON.parse(old); review = null; render(); return r; });
-  ok(fs1.card && fs1.split0 === 'full' && fs1.shown === 'Start my plan' && fs1.n === 1 && fs1.intro && fs1.weeks === 10 && fs1.blocks === 0 && fs1.days === 3 && fs1.review
+  ok(fs1.card && fs1.split0 === 'full' && fs1.shown === 'Start my plan' && fs1.n === 1 && fs1.split1 === 'keep' && fs1.intro && fs1.weeks === 10 && fs1.blocks === 0 && fs1.days === 3 && fs1.review
     && !fs1.bar.length && !fs1.kit.length && fs1.sets <= 4 && /pullbar:false/.test(fs1.chipsDb) && !/:true/.test(fs1.chipsDb) && fs1.reopened && fs1.stale, 'first-run Plan it for me: block 1, learning week, nothing archived, dumbbells only assumes no extra gear, a template made meanwhile closes the screen', JSON.stringify(fs1));
   // no bouncing: a lifter who loses ~1.5 reps a set, 10 weeks, the "went heavy" box should stay quiet
   const bounce = await p.evaluate(() => {

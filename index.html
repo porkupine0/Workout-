@@ -551,7 +551,7 @@ const GEAR = [["hack","Hack squat",/Hack Squat/],["pendulum","Pendulum squat",/P
   ["abduct","Hip abduction machine",/Abduction Machine|Adduction Machine/],["preacher","Preacher bench",/Preacher/],["latmach","Lateral raise machine",/Machine Lateral Raise/],
   ["pecdeck","Pec deck / rear-delt machine",/Pec Deck|Reverse Pec|Machine Rear Delt|Machine Fly/],["assist","Assisted pull-up / dip machine",/^Assisted (Pull-Up|Dip|Chin)/],
   ["backext","Back extension / GHD",/Glute-Ham|Back Extension|Hyperextension|Reverse Hyper/],["calfmach","Calf raise machines",/Seated Calf Raise|Donkey Calf|Standing Calf Raise$/],
-  ["landmine","Landmine",/Landmine/],["trapbar","Trap bar",/Trap Bar/],["dips","Dip station",/Parallel Bar Dip|^Triceps Dip|^Dip/],["pullbar","Pull-up bar",/^(?!Assisted ).*(Pull-Up|Chin-Up|Hanging|Dead Hang|Toes to Bar)/]];
+  ["landmine","Landmine",/Landmine/],["trapbar","Trap bar",/Trap Bar/],["dips","Dip station",/Parallel Bar Dip|^Triceps Dip|^Chest Dip|^Weighted Dip|^Dip/],["pullbar","Pull-up bar",/^(?!Assisted ).*(Pull-Up|Chin-Up|Hanging|Dead Hang|Toes to Bar)/]];
 const gearOK = x => { const n = state.goals.noGear || []; return !n.length || !labelOf(x).gear.some(k => n.includes(k)); };
 // One side at a time: named single-arm/leg moves, plus anything you switch on yourself (like Bayesian curls one arm at a time)
 const UNI_RE = /Single-Arm|Single-Leg|One-Arm|One-Leg|Bulgarian|Split Squat|Lunge|Step-Up|Pistol|Cossack|Skater|Shrimp|Suitcase|Copenhagen|Side Plank|Kickstand|B-Stance|Lean-Away|Concentration Curl|Cable Lateral Raise|Glute Kickback|Cable Kickback|Cable Hip Abduction|^Dumbbell Row$|Meadows Row|Kroc Row/;
@@ -3386,14 +3386,15 @@ function openReview(){
 function openFirstPlan(){
   const g = state.goals;
   if (g.split === "keep") g.split = "full";
-  review = { days:3, weeks:REC_WEEKS[g.exp], intro:!state.sessions.length, seed:0, pick:{}, draft:null, goals:false, first:true, gearTouched:g.noGear.length > 0 };
+  review = { days:3, weeks:REC_WEEKS[g.exp], intro:!state.sessions.length, seed:0, pick:{}, draft:null, goals:false, first:true, gearKept:g.noGear.length > 0 };
   firstGear(); summary = null; state.tab = "train";
 }
 // equipment that rules out at least one exercise this kind of gym allows
 const gearGates = where => { const eqs = WHERE_EQ[where] ? new Set(WHERE_EQ[where].split(" ")) : null; return GEAR.map(q => q[0]).filter(k => lib().some(x => (!eqs || eqs.has(x.e)) && labelOf(x).gear.includes(k))); };
-// until the person ticks anything, a home gym is assumed to have a pull-up bar and nothing else extra; dumbbells-only and bodyweight assume none
+// each time the gym type is picked, a home gym is assumed to have a pull-up bar and nothing else extra; dumbbells-only and bodyweight assume none.
+// A list someone already set before opening the screen is left alone.
 function firstGear(){
-  if (!review || !review.first || review.gearTouched) return;
+  if (!review || !review.first || review.gearKept) return;
   const w = state.goals.where; state.goals.noGear = w === "full" ? [] : gearGates(w).filter(k => !(w === "home" && k === "pullbar"));
 }
 function firstPlanTop(P){
@@ -3493,7 +3494,7 @@ function archiveBlock(end){
 }
 function startNextBlock(){
   const P = review.draft, old = state.block, now = Date.now(), ai = review.ai && review.ai.use && review.ai.plan, first = !!review.first;
-  if (!first) archiveBlock(now);
+  if (!first) archiveBlock(now); else state.goals.split = "keep";   // the chosen layout is now the days; later reviews keep them unless asked
   if (ai && ai.roadmap && ai.roadmap.length) state.roadmap = { made:now, steps:ai.roadmap };
   state.days = ai ? ai.days.map(d => ({ id:uid(), name:d.name, ...(d.when ? { when:d.when } : {}), items:d.items.map(it => ({ ex:it.ex, sets:it.sets, lo:it.lo, hi:it.hi, rest:it.rest, ss:!!it.ss })) })) : P.days.map((d, di) => ({ id:uid(), name:d.name, items:d.items.map((s, xi) => { const c = pickFor(di, xi), x = exById(c.id); return { ex:c.id, sets:s.sets, lo:x.t === "time" ? (s.lo0 || 30) : s.lo, hi:x.t === "time" ? (s.hi0 || 60) : s.hi, rest:restFor(x), ss:!!s.ss }; }) }));
   state.block = { id:uid(), n:first ? old.n + (blockSessions(old).length ? 1 : 0) : old.n + 1, start:now, weeks:review.weeks, auto:review.weeks === REC_WEEKS[state.goals.exp], intro:review.intro, scheme:P.schemeIdx };
@@ -4713,7 +4714,7 @@ document.addEventListener("click", e => {
       if (state.days.length) confirmThen("tpl"+b.dataset.v, doIt); else doIt(); break;
     }
     // goals & blocks
-    case "gear": { const L = state.goals.noGear, k = b.dataset.v, i = L.indexOf(k); if (i >= 0) L.splice(i, 1); else L.push(k); if (review){ review.draft = null; review.pick = {}; review.gearTouched = true; } save(); render(); break; }
+    case "gear": { const L = state.goals.noGear, k = b.dataset.v, i = L.indexOf(k); if (i >= 0) L.splice(i, 1); else L.push(k); if (review){ review.draft = null; review.pick = {}; } save(); render(); break; }
     case "wkCycle": { const w = state.goals.week || (state.goals.week = weekGuess()), i = b.dataset.v, order = ["lift","sport","cardio","rest"]; w[i] = order[(order.indexOf(w[i]) + 1) % 4]; save(); render(); break; }
     case "rate": { const id = b.dataset.id, k = b.dataset.k, r = state.rate[id] || (state.rate[id] = {}); r[k] = r[k] === b.dataset.v ? null : b.dataset.v; r.at = Date.now(); if (review){ review.draft = null; review.pick = {}; } save(); render(); break; }
     case "look": { const L = state.goals.looks, k = b.dataset.v, i = L.indexOf(k); if (i >= 0) L.splice(i, 1); else L.push(k); state.goals.set = true; if (review){ review.draft = null; review.pick = {}; } save(); render(); break; }
