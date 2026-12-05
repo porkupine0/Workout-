@@ -133,6 +133,33 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.body.log['2026-01-01'] = { w:181.3, waist:33.5 }; convertUnits('kg'); state.units = 'kg'; const mid = state.sessions[0].items[0].sets[0].w; convertUnits('lb'); state.units = 'lb';
     return { mid, back:state.sessions[0].items[0].sets.map(q => q.w), t:state.sessions[0].items[0].target.w, body:state.body.log['2026-01-01'] }; });
   ok(rt.back[0] === '50' && rt.back[1] === '227.5' && rt.t === 50 && rt.body.w === 181.3 && rt.body.waist === 33.5, 'unit round trip is lossless', JSON.stringify(rt));
+  // shorter rests: restFor values, switching caps days and remembers, switching back restores (hand edits kept), old saves load as Standard, backups keep it
+  const rp = await p.evaluate(async () => { const old = JSON.stringify(state), F = n => exById(lib().find(e => e.n === n).id), sq = F('Back Squat'), row = F('Chest-Supported Dumbbell Row'), curl = F('Dumbbell Curl');
+    const click = (k, v) => { const b = document.createElement('button'); b.dataset.act = 'goal'; b.dataset.k = k; b.dataset.v = v; b.id = 'tmp-rp'; document.body.appendChild(b); b.click(); b.remove(); };
+    state.goals.goal = 'muscle'; state.goals.restPref = 'std'; const std = [sq, row, curl].map(restFor);
+    state.days = [{ id:'r1', name:'R', items:[{ ex:sq.id, sets:3, lo:6, hi:10, rest:150 }, { ex:row.id, sets:3, lo:8, hi:12, rest:90 }, { ex:curl.id, sets:3, lo:10, hi:15, rest:45 }] }];
+    click('restPref', 'short'); const short = [sq, row, curl].map(restFor), capped = state.days[0].items.map(i => i.rest + '/' + (i.restStd || ''));
+    state.goals.goal = 'strength'; const strHeavy = restFor(sq); state.goals.goal = 'muscle';
+    state.days[0].items[1].rest = 70;   // a hand edit while on Shorter
+    click('restPref', 'std'); const back = state.days[0].items.map(i => i.rest + '/' + (i.restStd == null ? '' : i.restStd));
+    click('restPref', 'short'); const raw = JSON.stringify({ ...state, timer:null });
+    await restoreFrom(JSON.stringify({ ...JSON.parse(raw), goals:{ ...JSON.parse(raw).goals, restPref:undefined } }), 'train'); const oldSave = state.goals.restPref;
+    await restoreFrom(raw, 'train'); const trip = state.goals.restPref + ' ' + state.days[0].items.map(i => i.rest + '/' + (i.restStd || '')).join(',');
+    state = JSON.parse(old); render(); return { std, short, strHeavy, capped, back, oldSave, trip }; });
+  // Shorter: a template or a first-run plan made on Shorter goes back to Standard rests when switched
+  const rp2 = await p.evaluate(async () => { const old = JSON.stringify(state), click = (k, v) => { const b = document.createElement('button'); b.dataset.act = 'goal'; b.dataset.k = k; b.dataset.v = v; document.body.appendChild(b); b.click(); b.remove(); };
+    const tr = () => state.days.flatMap(d => d.items.map(i => i.rest)), noConfirm = window.confirmThen; window.confirmThen = (k, f) => f();
+    state.sessions = []; state.days = []; state.goals.goal = 'muscle'; state.goals.restPref = 'short'; review = null; summary = null; render();
+    const tb = document.createElement('button'); tb.dataset.act = 'tpl'; tb.dataset.v = 'fb'; document.body.appendChild(tb); tb.click(); tb.remove();
+    const tplOrig = TEMPLATES.fb.days.flatMap(d => d.items.map(i => i.rest)), onShort = tr(), mem = state.days.flatMap(d => d.items.map(i => i.restStd || i.rest));
+    click('restPref', 'std'); const tplBack = tr();
+    state.days = []; state.goals.restPref = 'short'; state.goals.split = 'full'; render(); document.getElementById('planFirst').click(); document.getElementById('rvStart').click();
+    const planShort = tr(); click('restPref', 'std'); const planBack = state.days.flatMap(d => d.items.map(i => i.rest === restFor(exById(i.ex)))).every(Boolean);
+    window.confirmThen = noConfirm; state = JSON.parse(old); review = null; render();
+    return { maxShort:Math.max(...onShort), memOk:mem.join() === tplOrig.join(), tplBack:tplBack.join() === tplOrig.join(), planMax:Math.max(...planShort), planBack }; });
+  ok(rp2.maxShort <= 90 && rp2.memOk && rp2.tplBack && rp2.planMax <= 90 && rp2.planBack, 'Shorter: templates and first-run plans are trimmed and go back exactly', JSON.stringify(rp2));
+  ok(rp.std.join() === '150,120,75' && rp.short.join() === '90,75,60' && rp.strHeavy === 180 && rp.capped.join() === '90/150,75/90,45/' && rp.back.join() === '150/,70/,45/'
+    && rp.oldSave === 'std' && rp.trip === 'short 90/150,70/,45/', 'shorter rests: values, cap and restore, hand edits kept, old saves Standard, backup round-trip', JSON.stringify(rp));
   // hostile backup: nothing in it can run
   const hostile = await p.evaluate(async () => { window.__pwn = 0; const bad = '<img src=x onerror="window.__pwn++">';
     await restoreFrom(JSON.stringify({ units:'lb' + bad, bar:bad, custom:[{ id:'c1', n:bad, m:'Chest', e:'MA', t:'reps' }], days:[{ id:'d', name:bad, items:[{ ex:'c1', sets:bad, lo:bad, hi:bad, rest:bad }] }],
