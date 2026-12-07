@@ -412,18 +412,34 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(gasHalf === 'false,false,true,true,true,false,true,true,false,false',
     'ran out of gas near the end excuses only the back half of the workout; early on excuses all of it', gasHalf);
   const fastT = await p.evaluate(() => { const old = JSON.stringify(state), r = {}, PD = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, R = lib().find(e => e.n === 'Barbell Row').id;
+    const W = it => it.sets.filter(q => q.tag !== 'W'), go = fed => { state.active = null; summary = null; startSession(state.days[0], { fed, level:'normal' }); return state.active; };
+    // do the first n working sets of each exercise, then finish
+    const finish = (a, n) => { a.items.forEach(it => W(it).forEach((q, k) => { if (k < n[a.items.indexOf(it)]){ q.w = '100'; q.r = '10'; q.done = true; } })); finishSession(); expoCache.key = ''; return state.sessions[state.sessions.length - 1]; };
     state.trips = []; state.sessions = []; state.active = null; summary = null; ready = null;
     state.days = [{ id:'dF', name:'Pull', items:[{ ex:PD, sets:4, lo:8, hi:12, rest:90 }, { ex:R, sets:3, lo:6, hi:10, rest:120 }] }];
-    startSession(state.days[0], { fed:'fasted', level:'normal' }); const a = state.active;
-    r.opt = a.items.map(it => !!it.optLast); r.extra = a.items.some(it => it.extra); r.label = !!document.getElementById('opt-0');
-    a.items.forEach(it => it.sets.forEach((q, k) => { if (q.tag !== 'W' && !(it.optLast && k === it.sets.length - 1)){ q.w = '100'; q.r = '10'; q.done = true; } }));
-    finishSession(); const sv = state.sessions[0]; r.saved = sv.items.map(it => [!!it.optSkip, 'optLast' in it]); r.bad = exposures(PD).slice(-1)[0].bad; r.badR = exposures(R).slice(-1)[0].bad;
-    // fed normally: nothing optional
-    state.active = null; summary = null; startSession(state.days[0], { fed:'1-3', level:'normal' }); r.fed = state.active.items.some(it => it.optLast);
-    const c = { sessions:[{ id:'x', items:[{ ex:PD, optSkip:'yes', optLast:true, sets:[] }] }] }; cleanState(c); r.clean = ['optSkip' in c.sessions[0].items[0], c.sessions[0].items[0].optLast];
+    let a = go('fasted'); r.opt = a.items.map(it => it.optN || 0); r.label = !!document.getElementById('opt-0') && !document.getElementById('opt-1');
+    // 1) set 4 left unchecked
+    let sv = finish(a, [3, 3]); r.skip = sv.items.map(it => [!!it.optSkip, 'optN' in it]); r.bad = exposures(PD).slice(-1)[0].bad; r.badR = exposures(R).slice(-1)[0].bad;
+    // 2) "Remove last set" before finishing: still 3 of the planned 4
+    a = go('fasted'); W(a.items[0]); a.items[0].sets.pop(); render(); r.labelGone = !document.getElementById('opt-0'); sv = finish(a, [3, 3]); r.removed = !!sv.items[0].optSkip;
+    // 3) "+ Add set": the 4 planned sets done, set 5 left: not a skip, and the label stays on set 4
+    a = go('fasted'); const l = a.items[0].sets[a.items[0].sets.length - 1]; a.items[0].sets.push({ w:l.w, r:l.r, done:false }); render();
+    r.labelOn4 = (document.getElementById('opt-0') || {}).previousElementSibling === document.getElementById('ck-0-' + (a.items[0].sets.length - 2)); sv = finish(a, [4, 3]); r.added = !!sv.items[0].optSkip;
+    // fed: nothing optional
+    r.fed = go('1-3').items.some(it => it.optN); state.active = null;
+    // the gates: a fed day asks for build and feedback extras, a fasted day never does
+    const bc = buildCount, xo = extraOK, mc = muscleCall; let calls = [];
+    buildCount = () => { calls.push('bc'); return 0; }; extraOK = () => { calls.push('xo'); return false; }; muscleCall = () => ({ call:'more', why:'t' });
+    try{ const A = { items:state.days[0].items.map(it => buildSessionItem(it, { week:3, weeks:6, rir:[1,2] })) };
+      addBuildSets(A, state.days[0], {}); applyFeedback(A, state.days[0], { rir:[1,2] }); r.fedCalls = calls.join(); calls = [];
+      addBuildSets(A, state.days[0], { fasted:true }); applyFeedback(A, state.days[0], { rir:[1,2], fasted:true }); r.fastCalls = calls.join(); }
+    finally{ buildCount = bc; extraOK = xo; muscleCall = mc; }
+    const c = { sessions:[{ id:'x', items:[{ ex:PD, optSkip:'yes', optN:'4', sets:[] }, { ex:PD, optSkip:true, optN:4, sets:[] }] }] }; cleanState(c);
+    r.clean = c.sessions[0].items.map(it => ['optSkip' in it, 'optN' in it].join('/')).join();
     state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return r; });
-  ok(fastT.opt.join() === 'true,false' && !fastT.extra && fastT.label && JSON.stringify(fastT.saved) === '[[true,false],[false,false]]' && fastT.bad && !fastT.badR && !fastT.fed && fastT.clean.join() === 'false,true',
-    'fasted: the last set of a 4-set exercise is optional and skipping it is excused; no extra sets; fed days unchanged; junk cleaned', JSON.stringify(fastT));
+  ok(fastT.opt.join() === '4,0' && fastT.label && JSON.stringify(fastT.skip) === '[[true,false],[false,false]]' && fastT.bad && !fastT.badR && fastT.labelGone && fastT.removed
+    && fastT.labelOn4 && !fastT.added && !fastT.fed && /bc/.test(fastT.fedCalls) && /xo/.test(fastT.fedCalls) && fastT.fastCalls === '' && fastT.clean === 'false/false,true/true',
+    'fasted: the 4th planned set is optional (by planned count, so Remove or Add set can\'t move it), skipping it is excused, no extra sets are tried; fed days unchanged; junk cleaned', JSON.stringify(fastT));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
     const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;
