@@ -390,6 +390,61 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     const r = await restoreFrom(JSON.stringify({ days:[], sessions:[], body:'oops', goals:7, cardio:{ log:'x' } }), 'program');
     let drew = true; try{ drawPage(); }catch(e){ drew = false; } return { r, drew, body:typeof state.body, rescue:!!document.getElementById('rzSave') }; });
   ok(badRestore.drew && badRestore.body === 'object' && !badRestore.rescue, 'bad-typed backup is cleaned or refused', JSON.stringify(badRestore));
+  // fuel check and "ran out of gas": scoring, the old-check-in rule, the stall excuse, cleanup and the one-tap flows
+  const fuelT = await p.evaluate(() => { const base = { sleep:'730-815', sore:'2', energy:'3' }, mid = { sleep:'6-645', sore:'2', energy:'3' };
+    return { old:[readyScore(base), readyLevel(base)], oldLv:readyLevel({ level:'rough' }), noFedMid:[readyScore(mid), readyLevel(mid)], fastMid:[readyScore({ ...mid, fed:'fasted' }), readyLevel({ ...mid, fed:'fasted' })],
+      ateMid:readyLevel({ ...mid, fed:'1-3' }), only:[readyScore({ fed:'fasted' }), readyLevel({ fed:'fasted' }), readyScore({ fed:'lt1' }), readyLevel({ fed:'lt1' }), readyScore({})],
+      junk:readyScore({ ...base, fed:'toString' }), noFed:readyScore({ ...mid, fed:'3+' }, true), fo:[fuelOnly({ fed:'3+' }), fuelOnly({ ...base, fed:'3+' }), fuelOnly({ level:'off' })] }; });
+  ok(fuelT.old.join() === '1,normal' && fuelT.oldLv === 'rough' && fuelT.noFedMid.join() === '-1,normal' && fuelT.fastMid.join() === '-2,off' && fuelT.ateMid === 'normal'
+    && fuelT.only.join() === '-1,normal,0,normal,0' && fuelT.junk === 1 && fuelT.noFed === -1 && fuelT.fo.join() === 'true,false,false',
+    'fuel: unanswered or older check-ins score as before, 3+ h or fasted is −1, a fuel-only check-in scores without NaN, fatigue can leave fuel out', JSON.stringify(fuelT));
+  const gasH = await p.evaluate(() => { const old = JSON.stringify(state), PD = 'Wide-Grip Lat Pulldown', H = Array(4).fill({ s:[[140,10],[140,9],[140,8]] });
+    const tpl = { ex:lib().find(e => e.n === PD).id, sets:3, lo:8, hi:12 }, ctx = { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] };
+    const flat = __T(PD, H), run = g => { state.sessions[3].gas = g; expoCache.key = ''; const t = targetFor(tpl, ctx), h = exposures(tpl.ex)[3]; return { flag:t.flag || null, bad:h.bad, light:h.light }; };
+    const r = { flat:flat.flag, late:run('late'), early:run('early'), no:run('no') };
+    // a gas-out that still set a record keeps its PR and its progress
+    state.sessions[3].items[0].sets[0] = { w:'150', r:'10', done:true }; r.imp = run('late'); r.improved = exposures(tpl.ex)[3].improved;
+    state = JSON.parse(old); expoCache.key = ''; return r; });
+  ok(gasH.flat === 'reset' && gasH.late.bad && !gasH.late.light && gasH.late.flag !== 'reset' && gasH.early.bad && gasH.early.flag !== 'reset' && !gasH.no.bad && gasH.no.flag === 'reset' && gasH.improved,
+    'ran out of gas: excuses the day from the stall read, is not a light day, and a record that day still counts', JSON.stringify(gasH));
+  const gasCl = await p.evaluate(async () => { const old = JSON.stringify(state), F = lib()[0].id, S = (id, ready, gas) => ({ id, dayId:'d', dayName:id, start:1000, end:2000 + id.length, ready, ...(gas !== undefined ? { gas } : {}), items:[{ ex:F, sets:[{ w:'50', r:'8', done:true }] }] });
+    const st = cleanState({ sessions:[S('a', { sleep:'730-815', sore:'2', energy:'3', fed:'lt1', level:'normal' }, 'late'), S('bb', { fed:'pizza', level:'normal' }, 'maybe'), S('ccc', { fed:'__proto__' }, 'toString'), S('dddd', 'x', null)], active:{ items:[], ready:{ fed:7 } } });
+    const r = { a:[st.sessions[0].ready.fed, st.sessions[0].gas], b:['fed' in st.sessions[1].ready, 'gas' in st.sessions[1]], c:['fed' in st.sessions[2].ready, 'gas' in st.sessions[2]], d:'gas' in st.sessions[3], act:'fed' in st.active.ready };
+    state.trips = [];
+    const ok1 = await restoreFrom(JSON.stringify({ days:[], sessions:[S('r1', { fed:'fasted', level:'normal' }, 'early'), S('r2', { fed:'nope', level:'normal' }, 'whenever')] }), 'program');
+    r.restored = [ok1, state.sessions.map(x => (x.ready.fed || '-') + '/' + (x.gas || '-')).join()];
+    state = JSON.parse(old); expoCache.key = ''; render(); return r; });
+  ok(gasCl.a.join() === 'lt1,late' && gasCl.b.join() === 'false,false' && gasCl.c.join() === 'false,false' && !gasCl.d && !gasCl.act && gasCl.restored[0] && gasCl.restored[1] === 'fasted/early,-/-',
+    'cleanState keeps valid fuel and gas answers, drops junk, and a backup restore keeps them', JSON.stringify(gasCl));
+  const gasPat = await p.evaluate(() => { const old = JSON.stringify(state), F = lib()[0].id, mk = (fed, gas, k) => ({ id:'p' + k, dayId:'d', dayName:'D', start:k * 1000, end:k * 1000 + 500, ready:{ fed, level:'normal' }, ...(gas ? { gas } : {}), items:[{ ex:F, sets:[{ w:'50', r:'8', done:true }] }] });
+    const L = [['fasted','late'],['3+','early'],['3+','late'],['fasted','no'],['1-3','no'],['lt1','no'],['1-3','no'],['lt1',null],['lt1','late']];
+    state.sessions = L.map(([f, g], k) => mk(f, g, k + 1)); const full = gasPattern();
+    state.sessions = L.slice(0, 7).map(([f, g], k) => mk(f, g, k + 1)); const seven = gasPattern();
+    state.sessions = L.slice(0, 6).map(([f, g], k) => mk(f, g, k + 1)); const thin = gasPattern();
+    state.sessions = L.slice(0, 7).map(([f, g], k) => mk(f, g === 'early' ? 'no' : g, k + 1)); const two = gasPattern();
+    state = JSON.parse(old); return { full, seven, thin, two }; });
+  ok(gasPat.full === "Ran out of gas 3 of 4 times you hadn't eaten within 3 h, 1 of 4 when you had." && gasPat.seven === "Ran out of gas 3 of 4 times you hadn't eaten within 3 h, 0 of 3 when you had." && gasPat.thin === '' && gasPat.two === '',
+    'gas pattern: needs 3 gas-outs and 3 answered workouts on each side, counts only workouts with both answers', JSON.stringify(gasPat));
+  const gasUI = await p.evaluate(() => { const old = JSON.stringify(state), click = id => { const e = document.getElementById(id); if (!e) throw new Error('missing ' + id); e.click(); }, has = id => !!document.getElementById(id);
+    const F = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id; state.trips = []; state.sessions = []; state.active = null; summary = null; ready = null;
+    state.days = [{ id:'dG', name:'Pull', items:[{ ex:F, sets:3, lo:8, hi:12, rest:90 }] }]; state.tab = 'train'; const r = {};
+    // check-in off: only the fuel question shows, nothing is preselected, and its answer is saved
+    state.askReady = false; render(); click('start-0'); r.sheet = [has('rdSkip'), has('rd-sleep-730-815'), document.querySelectorAll('[id^="rd-fed-"][aria-pressed="true"]').length, has('fedHint')];
+    click('rd-fed-fasted'); r.hint = has('fedHint'); click('rdStart'); r.rd = JSON.stringify(state.active.ready);
+    state.active.items[0].sets[0].w = '140'; state.active.items[0].sets[0].r = '10'; state.active.items[0].sets[0].done = true; finishSession();
+    r.sum = has('gasSum'); click('gasSum-late'); r.gas1 = state.sessions[0].gas; click('gasSum-early'); r.gas2 = state.sessions[0].gas; click('gasSum-early'); r.gas3 = state.sessions[0].gas === undefined; click('gasSum-late');
+    // skipping starts with no check-in at all
+    summary = null; render(); click('start-0'); click('rdSkip'); r.skip = state.active && state.active.ready === null; state.active = null;
+    // check-in on: four rows, fuel unanswered by default and left out of what's saved
+    state.askReady = true; render(); click('start-0'); r.full = [has('rd-sleep-730-815'), has('rd-fed-lt1'), document.querySelectorAll('[id^="rd-fed-"][aria-pressed="true"]').length, has('rdNever')];
+    click('rdStart'); r.rd2 = JSON.stringify(state.active.ready); state.active = null;
+    render(); click('start-0'); click('rd-fed-3+'); r.hint2 = has('fedHint'); click('rdNever'); r.never = [state.askReady, JSON.stringify(state.active.ready)]; state.active = null; render(); click('start-0'); r.after = has('rdSkip');
+    ready = null; state.tab = 'history'; render(); r.hist = document.querySelector('.sess span.sm.num').innerText; r.histRow = has('gh-0-late');
+    state = JSON.parse(old); ready = null; summary = null; render(); return r; });
+  ok(gasUI.sheet.join() === 'true,false,0,false' && gasUI.hint && gasUI.rd === '{"fed":"fasted","level":"normal"}' && gasUI.sum && gasUI.gas1 === 'late' && gasUI.gas2 === 'early' && gasUI.gas3 && gasUI.skip
+    && gasUI.full.join() === 'true,true,0,true' && gasUI.rd2 === '{"sleep":"730-815","sore":"2","energy":"3","level":"normal"}' && gasUI.hint2 && gasUI.never[0] === false && gasUI.never[1] === '{"fed":"3+","level":"normal"}' && gasUI.after
+    && /last ate 3\+ h before/.test(gasUI.hist) === false && /fasted/.test(gasUI.hist) && /ran out of gas near the end/.test(gasUI.hist) && gasUI.histRow,
+    'fuel sheet with the check-in off, four-row check-in with it on, ran out of gas on the summary and in History', JSON.stringify(gasUI));
   // swapping the second exercise of a superset after a round keeps the pair together; removing a done set asks first
   const ssw = await p.evaluate(() => { const F = n => lib().find(e => e.n === n).id; state.days = [{ id:'dS', name:'Arms', items:[{ ex:F('Dumbbell Curl'), sets:3, lo:8, hi:12, rest:90, ss:true }, { ex:F('Rope Pushdown'), sets:3, lo:8, hi:12, rest:90 }] }];
     startSession(state.days[0], null); const a = state.active; a.items[0].sets[0].r = '10'; a.items[0].sets[0].done = true; a.items[1].sets[0].r = '10'; a.items[1].sets[0].done = true;
