@@ -1231,7 +1231,7 @@ function exposuresRaw(exId){
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
-      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasOut(s) || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
+      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
     prior.push(...core); bestScore = Math.max(bestScore, score); bestDay = Math.max(bestDay, day); });
   return out;
 }
@@ -1517,6 +1517,10 @@ function weightTrend(){
 // Diet phase: cutting, maintaining or gaining. It sets the bodyweight target, protein, how much extra volume the app
 // adds, and how a flat lift is read (holding strength on a cut is a win, not a stall). Unset, it follows the goal.
 const PHASES = { cut:"Cutting", maintain:"Maintaining", gain:"Gaining" };
+// the diet phase on the block panel, so it's in sight without opening Goals; tap to change it. Shown once goals are set
+// (or a phase was picked), since before that the phase is only a guess from the default goal.
+const PHASE_ICON = { cut:"🔻", maintain:"⚖️", gain:"🔺" };
+const phaseChip = () => !(state.goals.set || PHASES[state.phase]) ? "" : `<div class="row" style="gap:8px"><button class="chip" data-act="phaseGo" id="phaseGo" aria-label="Diet phase: ${PHASES[phaseOf()]}. Change it in Goals">${PHASE_ICON[phaseOf()]} ${PHASES[phaseOf()]}</button><span class="hint" style="font-size:0.765rem">${{ cut:"holding volume, strength is the win", maintain:"the normal plan", gain:"room for extra sets" }[phaseOf()]}</span></div>`;
 const phaseOf = () => PHASES[state.phase] ? state.phase : state.goals.goal === "cut" ? "cut" : ["general","strength"].includes(state.goals.goal) ? "maintain" : "gain";
 // Caps on the extra sets the app adds, counted like the weekly targets: a helper set counts half (creditOf). Returns per
 // session shrink past about 11 such sets for one muscle (Remmert 2025, preprint); a cut keeps a little more in reserve.
@@ -1985,10 +1989,13 @@ const READY_MEAN = {
 const FED_HINT = "Long lifting days go better with a meal or snack 1–3 h before. If you can, have something small now.";
 const FED_LOW = new Set(["3+","fasted"]);
 const FED_WORD = { lt1:"ate within 1 h", "1-3":"ate 1–3 h before", "3+":"last ate 3+ h before", fasted:"fasted" };
-// after the workout: did you run out of gas? A gas-out excuses that day's misses from stall and slide reads, like a rough day.
+// after the workout: did you run out of gas? A gas-out excuses misses from stall and slide reads, like a rough day: early on, the
+// whole workout; near the end, only the back half of it.
 const GAS = { no:"No", late:"Near the end", early:"Early on" };
 const GAS_WORD = { no:"had gas to the end", late:"ran out of gas near the end", early:"ran out of gas early" };
 const gasOut = s => !!s && (s.gas === "late" || s.gas === "early");
+// which exercises a gas-out excuses: "early on" the whole workout, "near the end" only the back half (pos counts from 0)
+const gasHit = (s, pos, of) => !!s && (s.gas === "early" || (s.gas === "late" && pos >= Math.floor(of / 2)));
 const own = (o, k) => k != null && Object.prototype.hasOwnProperty.call(o, k);
 const fuelOnly = r => !!r && own(READY_PTS.fed, r.fed) && !own(READY_PTS.sleep, r.sleep);   // just the one-tap fuel question
 const READY_PTS = { sleep:{ lt6:-2, "6-645":-1, "645-730":0, "730-815":1, "815+":1 }, sore:{ 1:0, 2:0, 3:-1, 4:-2, 5:-3 }, energy:{ 1:-2, 2:-1, 3:0, 4:1, 5:2 },
@@ -2510,7 +2517,7 @@ function blockCard(){
         <div class="btnrow"><button data-act="openReview" id="openReviewEarly">Review my block now</button></div></div>`;
   }
   const rir = effortFor(I.week, b.weeks, b.intro), left = Math.max(1, b.weeks - I.done);
-  return `<div class="panel" style="gap:8px"><div class="row"><b class="grow">Block ${b.n} · Week ${Math.min(I.week, b.weeks)} of ${b.weeks}</b><span class="hint num">${left === 1 ? "last week" : `refresh in ${left} weeks`}</span></div>
+  return `<div class="panel" style="gap:8px"><div class="row"><b class="grow">Block ${b.n} · Week ${Math.min(I.week, b.weeks)} of ${b.weeks}</b><span class="hint num">${left === 1 ? "last week" : `refresh in ${left} weeks`}</span></div>${phaseChip()}
     <div class="pbar"><span style="width:${Math.min(100, I.done / b.weeks * 100)}%"></span></div>
     <span class="hint">${I.intro ? "Learning week, which doubles as a deload: one set fewer per exercise. Stop 3–4 reps short of failure and find your weights." : I.week === easyWeekOf(b.weeks) ? "Easier mid-block week: one set fewer per exercise, same weights, stop 3–4 reps short of failure. The build-up starts again next week." : I.week >= b.weeks ? "Last week of the block: take your working sets to 0–1 reps short of failure (big barbell lifts: 1–2). Next block starts with a learning week that doubles as your deload." : `This week: stop working sets ${rir[0]}–${rir[1]} reps short of failure.`}${(() => { const n = buildCount({ week:I.week, weeks:b.weeks, intro:I.intro, easy:I.week === easyWeekOf(b.weeks) }); return n ? ` Build week: up to ${n} exercise${n > 1 ? "s" : ""} a day get${n > 1 ? "" : "s"} a 4th set when they're still progressing.` : ""; })()}</span></div>`;
 }
@@ -4788,6 +4795,7 @@ document.addEventListener("click", e => {
     case "discard": confirmThen("discard", ()=>{ state.active = null; state.timer = null; save(); render(); }); break;
     case "closeSummary": summary = null; render(); break;
     case "gasSet": gasSet(b.dataset.sid, b.dataset.v); break;
+    case "phaseGo": state.tab = "program"; goalsOpen = true; render(); { const e = document.getElementById("ph-" + phaseOf()) || document.getElementById("goalsPanel"); if (e) e.scrollIntoView({ block:"center" }); } break;
     case "fbSore": fbSet("sore", b.dataset.k, +b.dataset.v); break;
     case "fbStim": fbSet("stim", b.dataset.k, +b.dataset.v); break;
     case "fbJoint": fbSet("joint", b.dataset.k, +b.dataset.v); break;

@@ -407,6 +407,19 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state = JSON.parse(old); expoCache.key = ''; return r; });
   ok(gasH.flat === 'reset' && gasH.late.bad && !gasH.late.light && gasH.late.flag !== 'reset' && gasH.early.bad && gasH.early.flag !== 'reset' && !gasH.no.bad && gasH.no.flag === 'reset' && gasH.improved,
     'ran out of gas: excuses the day from the stall read, is not a light day, and a record that day still counts', JSON.stringify(gasH));
+  const gasHalf = await p.evaluate(() => { const L = { gas:'late' }, E = { gas:'early' }, N = { gas:'no' };
+    return [gasHit(L, 0, 4), gasHit(L, 1, 4), gasHit(L, 2, 4), gasHit(L, 3, 4), gasHit(L, 0, 1), gasHit(L, 1, 5), gasHit(L, 2, 5), gasHit(E, 0, 4), gasHit(N, 3, 4), gasHit({}, 3, 4)].join(); });
+  ok(gasHalf === 'false,false,true,true,true,false,true,true,false,false',
+    'ran out of gas near the end excuses only the back half of the workout; early on excuses all of it', gasHalf);
+  const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
+    state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
+    const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;
+    r.pressed = !!document.querySelector('#ph-cut[aria-pressed="true"]');
+    state.phase = 'gain'; state.tab = 'train'; render(); r.gain = (document.getElementById('phaseGo') || {}).textContent;
+    state.goals.set = false; delete state.phase; render(); r.unset = !!document.getElementById('phaseGo');
+    state = JSON.parse(old); goalsOpen = null; render(); return r; });
+  ok(phaseUI.txt === '🔻 Cutting' && phaseUI.tab === 'program' && phaseUI.open && phaseUI.pressed && /Gaining/.test(phaseUI.gain) && !phaseUI.unset,
+    'phase chip on the block panel shows the diet phase, opens Goals at the phase choice, and hides until goals are set', JSON.stringify(phaseUI));
   const gasCl = await p.evaluate(async () => { const old = JSON.stringify(state), F = lib()[0].id, S = (id, ready, gas) => ({ id, dayId:'d', dayName:id, start:1000, end:2000 + id.length, ready, ...(gas !== undefined ? { gas } : {}), items:[{ ex:F, sets:[{ w:'50', r:'8', done:true }] }] });
     const st = cleanState({ sessions:[S('a', { sleep:'730-815', sore:'2', energy:'3', fed:'lt1', level:'normal' }, 'late'), S('bb', { fed:'pizza', level:'normal' }, 'maybe'), S('ccc', { fed:'__proto__' }, 'toString'), S('dddd', 'x', null)], active:{ items:[], ready:{ fed:7 } } });
     const r = { a:[st.sessions[0].ready.fed, st.sessions[0].gas], b:['fed' in st.sessions[1].ready, 'gas' in st.sessions[1]], c:['fed' in st.sessions[2].ready, 'gas' in st.sessions[2]], d:'gas' in st.sessions[3], act:'fed' in st.active.ready };

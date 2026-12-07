@@ -193,7 +193,7 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - With the check-in off, starting a program day or a saved workout still shows a one-question sheet (Last ate? + Start + Skip). Its answer is saved as the session's `ready: { fed, level }` and scored the same way; alone it can't reach "off" with today's points. "Start, and stop asking" turns off the full check-in only and keeps a fuel answer already given. No setting turns the fuel question off; Skip starts with no check-in.
 - Fatigue trends (the "whole-body fatigue" box) leave fuel out: it's fuel, not recovery. Fuel-only check-ins don't count there.
 - The workout summary asks "Ran out of gas?": No / Near the end / Early on (`sess.gas`), changeable, and tapping your answer again clears it. History details have the same row, so it can be answered later.
-- Near the end or early on sets the history `bad` flag: the day doesn't count toward a stall, a slide or a block's "stuck" read, unless you made progress anyway. It doesn't block PRs, doesn't make it a light day, and "last time" still points at it.
+- A gas-out sets the history `bad` flag (`gasHit`): "Early on" covers every exercise that day, "Near the end" only the back half (position ≥ half the exercise count, so a 4-exercise day excuses the 3rd and 4th). Excused lifts don't count toward a stall, a slide or a block's "stuck" read, unless you made progress anyway. It doesn't block PRs, doesn't make it a light day, and "last time" still points at it.
 - Once there are 3 gas-outs among workouts with both answers, and 3 such workouts on each side, a line shows on the summary (after answering) and at the top of History: "Ran out of gas 3 of 4 times you hadn't eaten within 3 h, 0 of 3 when you had."
 - History lines show "last ate 3+ h before" / "fasted" and "ran out of gas …". Claude sees fuel and gas per workout, the pattern line, and a block's fuel and gas counts in the block review.
 - `cleanState` drops a `fed` or `gas` that isn't one of the choices; backup restore and merge keep valid ones.
@@ -202,3 +202,9 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - Hotel trip days and empty workouts start without any check-in, as before, so they don't ask about fuel. Their gas answer is stored; hotel days already don't feed home targets.
 - Merge keeps this phone's copy of a workout both devices have, so a gas answer given on the other device for that workout is lost.
 - The pattern counts all time, hotel workouts included.
+
+## Diet phase on the Train tab (built)
+
+**Why:** the user asked for a "building" or "cutting" tag, not knowing Goals → "Eating right now" already had one. A research pass (December 2026) found no support for changing rest times or RIR by phase, so the phase still changes only volume caps, extra sets, stall reading, protein and fatigue warnings.
+- The Train tab's block panel shows the phase as a chip (🔻 Cutting / ⚖️ Maintaining / 🔺 Gaining) with a short line on what it does. Tapping it opens Goals at the phase choice. Hidden until goals are set or a phase is picked.
+- Research summary: rest, RIR and the volume caps stay as they are. Rest and volume claims (Singer 2024, Murphy & Koehler 2022, Robinson 2024) came from search summaries only. Roth 2022, King 2022, Henselmans 2022 and Refalo 2023 were opened, some only in part. Low-confidence open question: whether "a flat lift on a cut counts as a win" is too generous, since strength gains largely survive a deficit (Murphy & Koehler 2022, summary only).
