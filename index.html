@@ -798,7 +798,7 @@ function cleanState(st){
   if (st.goals && typeof st.goals === "object") st.goals.minutes = numOr(st.goals.minutes, 60);
   const setFix = q => { if (q && typeof q === "object"){ ["w","r","rl","rr"].forEach(k => { if (q[k] != null) q[k] = String(q[k]).replace(/[^\d.,:]/g, ""); }); if (q.rir != null) q.rir = numOr(q.rir, null); if (q.rest != null) q.rest = numOr(q.rest, null); if (q.tp != null) q.tp = cleanTempo(q.tp); if (q.tp == null) delete q.tp; } };
   const cleanTempo = t => { if (!t || typeof t !== "object") return null; const p = Math.max(0, Math.min(5, Math.round(numOr(t.p, 0)))), n = Math.max(0, Math.min(6, Math.round(numOr(t.n, 0)))); return p || n ? { p, n } : null; };
-  const itemFix = it => { if (it.tempo != null){ it.tempo = cleanTempo(it.tempo); if (!it.tempo) delete it.tempo; } if (it.pre != null && (typeof it.pre !== "object" || !Array.isArray(it.pre.r) || !Array.isArray(it.pre.reps))) delete it.pre; if (it.pre && !it.tempo) delete it.pre;
+  const itemFix = it => { ["optLast","optSkip"].forEach(k => { if (k in it && it[k] !== true) delete it[k]; }); if (it.tempo != null){ it.tempo = cleanTempo(it.tempo); if (!it.tempo) delete it.tempo; } if (it.pre != null && (typeof it.pre !== "object" || !Array.isArray(it.pre.r) || !Array.isArray(it.pre.reps))) delete it.pre; if (it.pre && !it.tempo) delete it.pre;
     (it.sets || []).forEach(setFix); ["lo","hi","rest","targetSets"].forEach(k => { if (it[k] != null) it[k] = numOr(it[k], undefined); });
     if (it.target && typeof it.target === "object"){ if (it.target.ws != null){ if (Array.isArray(it.target.ws) && it.target.ws.length && it.target.ws.every(v => isFinite(+v) && +v >= 0)) it.target.ws = it.target.ws.map(Number); else delete it.target.ws; } if (it.target.w !== "") it.target.w = numOr(it.target.w, ""); if (Array.isArray(it.target.reps)) it.target.reps = it.target.reps.map(r => typeof r === "number" ? r : String(r).replace(/[^\d.:]/g, "")); } };
   // the fuel answer and "ran out of gas" are fixed choices: anything else is dropped, never guessed
@@ -1231,7 +1231,7 @@ function exposuresRaw(exId){
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
-      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
+      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || it.optSkip || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
     prior.push(...core); bestScore = Math.max(bestScore, score); bestDay = Math.max(bestDay, day); });
   return out;
 }
@@ -1975,8 +1975,10 @@ function nudges(){
 // Readiness check before a workout. Points: sleep under 6 h −2, 6–6:45 −1, 6:45–7:30 0, 7:30–8:15 +1, 8:15+ +1; soreness 1–2 0, 3 −1, 4 −2,
 // 5 −3; energy 1 −2, 2 −1, 3 0, 4 +1, 5 +2. Total: +2 or more great, −1 to +1 normal, −2 to −3 off, −4 to −5 rough,
 // −6 or less recovery. Soreness 5 is at least a rough day, and soreness 4+ can't be a great one.
-// Last ate: within 1 h 0, 1–3 h 0, 3+ h −1, fasted −1. It's the one question asked even with the check-in off; an
-// unanswered one (and every check-in saved before it existed) scores 0. Fatigue trends leave it out: it's fuel, not recovery.
+// Last ate: scores 0 whatever the answer, so it never changes weights. Eating before lifting mostly helps the late sets of
+// long sessions, not load (King 2022, meta-analysis of 21 studies). So a fasted day protects late sets instead: no extra
+// sets, and the last set of a 4+ set exercise is optional (fastedDay). It's the one question asked even with the check-in
+// off. Fatigue trends leave it out: it's fuel, not recovery.
 const READY_Q = [["sleep","Sleep last night",[["lt6","Under 6"],["6-645","6–6:45"],["645-730","6:45–7:30"],["730-815","7:30–8:15"],["815+","8:15+"]]],
   ["sore","Soreness",["1","2","3","4","5"].map(v => [v, v])],["energy","Energy",["1","2","3","4","5"].map(v => [v, v])],
   ["fed","Last ate",[["lt1","Within 1 h"],["1-3","1–3 h"],["3+","3+ h"],["fasted","Fasted"]]]];
@@ -1986,8 +1988,9 @@ const READY_MEAN = {
   sore:{ 1:"1 · None.", 2:"2 · A little stiff, gone once you warm up.", 3:"3 · Sore, but it won't change your lifts much.", 4:"4 · Very sore. It'll cost you some reps.", 5:"5 · Painful. It hurts to move through a full range." },
   energy:{ 1:"1 · Running on empty.", 2:"2 · Low, dragging a bit.", 3:"3 · Normal.", 4:"4 · Good, ready to go.", 5:"5 · Great, could run through a wall." },
   fed:{ lt1:"Fuel on board.", "1-3":"Good timing.", "3+":"Running on an older meal.", fasted:"Nothing in the tank yet." } };
-const FED_HINT = "Long lifting days go better with a meal or snack 1–3 h before. If you can, have something small now.";
-const FED_LOW = new Set(["3+","fasted"]);
+const FED_HINT = "Training fasted? First sets should be fine, but late sets in a long workout can drop off. A small snack with some carbs helps some people. Today no sets get added, and the last set of a 4-set exercise is optional.";
+const FED_LOW = new Set(["3+","fasted"]);   // "hadn't eaten within 3 h", for the gas pattern and History
+const fasted = r => !!r && r.fed === "fasted";
 const FED_WORD = { lt1:"ate within 1 h", "1-3":"ate 1–3 h before", "3+":"last ate 3+ h before", fasted:"fasted" };
 // after the workout: did you run out of gas? A gas-out excuses misses from stall and slide reads, like a rough day: early on, the
 // whole workout; near the end, only the back half of it.
@@ -1999,7 +2002,7 @@ const gasHit = (s, pos, of) => !!s && (s.gas === "early" || (s.gas === "late" &&
 const own = (o, k) => k != null && Object.prototype.hasOwnProperty.call(o, k);
 const fuelOnly = r => !!r && own(READY_PTS.fed, r.fed) && !own(READY_PTS.sleep, r.sleep);   // just the one-tap fuel question
 const READY_PTS = { sleep:{ lt6:-2, "6-645":-1, "645-730":0, "730-815":1, "815+":1 }, sore:{ 1:0, 2:0, 3:-1, 4:-2, 5:-3 }, energy:{ 1:-2, 2:-1, 3:0, 4:1, 5:2 },
-  fed:{ lt1:0, "1-3":0, "3+":-1, fasted:-1 } };
+  fed:{ lt1:0, "1-3":0, "3+":0, fasted:0 } };
 const READY_MSG = {
   recovery:"Recovery day: one set fewer on each exercise, no weight jumps, and stop 3–4 reps short of failure. Showing up keeps the habit, and you'll be stronger for it next time.",
   rough:"Rough day: weights hold and you leave an extra rep in reserve. The targets are a floor, not a ceiling: if you feel good once you're going, beat them.",
@@ -2033,7 +2036,7 @@ function fuelView(){
   return `<div class="modal dim" role="dialog" aria-modal="true" aria-label="When did you last eat?"><div class="fuelbox">
     <div class="row"><h2 class="grow">Last ate?</h2><button class="small ghost" data-act="rdClose" id="rdClose">Cancel</button></div>
     <div class="chips">${FED_Q[2].map(([v, txt]) => `<button class="chip" data-act="rdPick" data-k="fed" data-v="${v}" id="rd-fed-${v}" aria-pressed="${a.fed === v}">${txt}</button>`).join("")}</div>
-    ${FED_LOW.has(a.fed) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}
+    ${fasted(a) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}
     ${lv !== "normal" ? `<p class="${lv === "rough" || lv === "recovery" ? "err" : lv === "great" ? "ok" : "hint"}" style="margin:0">${READY_MSG[lv]}</p>` : ""}
     <button class="primary" data-act="rdStart" id="rdStart">Start ${esc(readyDayName())}</button>
     <button class="ghost small" data-act="rdSkip" id="rdSkip">Skip</button></div></div>`;
@@ -2043,9 +2046,9 @@ function readyView(){
   const a = ready.a, day = { name:readyDayName() };
   return `<div class="modal" role="dialog" aria-modal="true" aria-label="How are you feeling?"><div class="mb" style="padding-top:calc(16px + env(safe-area-inset-top,0px))"><div class="inner" style="display:flex;flex-direction:column;gap:16px;padding-bottom:24px">
     <div class="row"><h2 class="grow">How are you feeling?</h2><button class="small ghost" data-act="rdClose" id="rdClose">Cancel</button></div>
-    ${READY_Q.map(([k, l, opts]) => `<div class="rdrow"><span class="gl">${l}${k === "sore" ? " <span class=\"hint\" style=\"font-weight:400\">(1 none · 5 painful)</span>" : k === "energy" ? " <span class=\"hint\" style=\"font-weight:400\">(1 empty · 5 great)</span>" : ""}</span><div class="chips">${opts.map(([v, txt]) => `<button class="chip" data-act="rdPick" data-k="${k}" data-v="${v}" id="rd-${k}-${v}" aria-pressed="${a[k]===v}">${txt}</button>`).join("")}</div><span class="hint" style="font-size:0.765rem">${READY_MEAN[k][a[k]] || ""}</span>${k === "fed" && FED_LOW.has(a.fed) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}</div>`).join("")}
+    ${READY_Q.map(([k, l, opts]) => `<div class="rdrow"><span class="gl">${l}${k === "sore" ? " <span class=\"hint\" style=\"font-weight:400\">(1 none · 5 painful)</span>" : k === "energy" ? " <span class=\"hint\" style=\"font-weight:400\">(1 empty · 5 great)</span>" : ""}</span><div class="chips">${opts.map(([v, txt]) => `<button class="chip" data-act="rdPick" data-k="${k}" data-v="${v}" id="rd-${k}-${v}" aria-pressed="${a[k]===v}">${txt}</button>`).join("")}</div><span class="hint" style="font-size:0.765rem">${READY_MEAN[k][a[k]] || ""}</span>${k === "fed" && fasted(a) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}</div>`).join("")}
     ${(lv => `<p class="${lv === "rough" || lv === "recovery" ? "err" : lv === "great" ? "ok" : "hint"}"><b>Score ${(t => t > 0 ? "+" + t : t < 0 ? "−" + -t : t)(readyScore(a))}.</b> ${READY_MSG[lv]}</p>`)(readyLevel(a))}
-    <details><summary class="hint" style="cursor:pointer">How the score works</summary><p class="hint" style="font-size:0.765rem;margin-top:6px">Sleep: under 6 h −2, 6–6:45 −1, 6:45–7:30 0, 7:30–8:15 +1, 8:15+ +1. Soreness: 1–2 → 0, 3 → −1, 4 → −2, 5 → −3. Energy: 1 → −2, 2 → −1, 3 → 0, 4 → +1, 5 → +2. Last ate: within 1 h or 1–3 h → 0, 3+ h or fasted → −1 (left blank → 0).<br>Total +2 or more: great · −1 to +1: normal · −2 to −3: off · −4 to −5: rough · −6 or less: recovery. Soreness 5 is always at least a rough day, and soreness 4 or 5 can't be a great one.<br>Rough, off and recovery days don't count toward a stall unless you make progress anyway.</p></details>
+    <details><summary class="hint" style="cursor:pointer">How the score works</summary><p class="hint" style="font-size:0.765rem;margin-top:6px">Sleep: under 6 h −2, 6–6:45 −1, 6:45–7:30 0, 7:30–8:15 +1, 8:15+ +1. Soreness: 1–2 → 0, 3 → −1, 4 → −2, 5 → −3. Energy: 1 → −2, 2 → −1, 3 → 0, 4 → +1, 5 → +2. Last ate doesn't change the score or your weights. Fasted protects your late sets instead: no extra sets, and the last set of a 4-set exercise is optional.<br>Total +2 or more: great · −1 to +1: normal · −2 to −3: off · −4 to −5: rough · −6 or less: recovery. Soreness 5 is always at least a rough day, and soreness 4 or 5 can't be a great one.<br>Rough, off and recovery days don't count toward a stall unless you make progress anyway.</p></details>
     <button class="primary" data-act="rdStart" id="rdStart">Start ${esc(day.name)}</button>
     <button class="ghost small" data-act="rdNever" id="rdNever">Start, and stop asking before workouts</button></div></div></div>`;
 }
@@ -2564,6 +2567,7 @@ function sessionView(){
                  ${isUni(ex) ? `<span class="lr"><input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="rl" data-x="${xi}" data-s="${si}" value="${esc(s.rl != null ? s.rl : s.r)}" placeholder="L" autocomplete="off" aria-label="Set ${si+1} left reps"><input type="text" inputmode="numeric" id="rr-${xi}-${si}" data-f="rr" data-x="${xi}" data-s="${si}" value="${esc(s.rr != null ? s.rr : s.r)}" placeholder="R" autocomplete="off" aria-label="Set ${si+1} right reps"></span>`
                  : `<input type="text" inputmode="numeric" id="r-${xi}-${si}" data-f="r" data-x="${xi}" data-s="${si}" value="${esc(s.r)}" placeholder="${it.lo&&it.hi?`${it.lo}-${it.hi}`:"reps"}" autocomplete="off" aria-label="Set ${si+1} reps">`}`}
         <button class="ck" data-act="done" data-x="${xi}" data-s="${si}" id="ck-${xi}-${si}" aria-pressed="${s.done}" aria-label="Set ${si+1} done">✓</button>
+        ${it.optLast && si === it.sets.length - 1 && !s.done ? `<span class="setmeta hint" id="opt-${xi}">⛽ Optional today (fasted): skip it if the gas runs out.</span>` : ""}
         ${s.tag === "W" && !s.done && it.sets.length > 1 ? `<span class="setmeta"><button class="small ghost" data-act="rmWU" data-x="${xi}" data-s="${si}" id="rmwu-${xi}-${si}" aria-label="Remove warm-up set ${si+1}" style="padding:4px 10px;min-height:0">✕ Skip this warm-up</button></span>` : ""}
         ${s.done ? `<span class="setmeta num">${s.rest!=null?`rested ${fmtTime(s.rest)}`:""}${s.pr?`${s.rest!=null?" · ":""}<b>🏆 ${s.pr===true?"New PR!":esc(s.pr)}</b>`:""}
           ${s.tag!=="W"&&!isT?`<span class="rir" role="group" aria-label="Reps in reserve"><span class="rl">RIR</span>${[0,1,2,3,4].map(v=>`<button data-act="rir" data-x="${xi}" data-s="${si}" data-v="${v}" id="rir-${xi}-${si}-${v}" aria-pressed="${s.rir===v}">${v===4?"4+":v}</button>`).join("")}</span>`:""}</span>` : ""}
@@ -2731,6 +2735,7 @@ function applyFeedback(a, day, ctx){
     const idx = day.items.map((t, i) => i).filter(i => exById(day.items[i].ex).m === m && !a.items[i].extra);
     if (c.call === "less"){ const i = idx.filter(i => (day.items[i].sets || 3) >= 3).pop(); if (i == null) return;
       const it = buildSessionItem({ ...day.items[i], sets:(day.items[i].sets || 3) - 1 }, ctx, true); it.fbAdj = -1; it.fbWhy = `${m}: ${c.why}, so one set fewer today.`; a.items[i] = it; return; }
+    if (ctx.fasted) return;   // fasted: no extra sets today
     if (phaseOf() === "cut" && !(state.goals.priority || []).includes(m)) return;   // on a cut, only priority muscles get extra
     idx.filter(i => !a.items[i].extra && extraOK(day.items[i], a.items[i]) && matesOK(a, day, i, (day.items[i].sets || 3) + 1)).slice(0, c.streak && phaseOf() !== "cut" ? 2 : 1).forEach(i => {
       const tpl = day.items[i], it = buildSessionItem({ ...tpl, sets:(tpl.sets || 3) + 1 }, ctx, true), r = it.target.reps, lo = tpl.lo || 8, n = r.length;
@@ -3928,7 +3933,7 @@ function coachApply(){
       for (let i = 0; i < it.sets; i++) k.sets.push({ w:last.w, r:last.r, done:false });
       k.targetSets = k.sets.filter(s => s.tag !== "W").length; if (it.note) k.coachNote = it.note;
     });
-    a.items = keep.concat(add); a.coach = c.res.reply;
+    a.items = keep.concat(add); if (fasted(a.ready)) fastedDay(a); a.coach = c.res.reply;
     coach = null; save(); showToast("Workout updated."); render(); window.scrollTo(0, 0); return;
   }
   const day = c.day >= 0 ? state.days[c.day] : null;
@@ -4467,7 +4472,7 @@ function matchMates(a, day, ctx, i){
     a.items[j] = it; });
 }
 function addBuildSets(a, day, ctx){
-  const n = buildCount(ctx); if (!n) return;
+  const n = ctx.fasted ? 0 : buildCount(ctx); if (!n) return;
   const prio = new Set(state.goals.priority || []), P = i => prio.has(exById(day.items[i].ex).m) ? 1 : 0;
   const fbM = new Set(a.items.filter(x => x.fbAdj).map(x => exById(x.ex).m));   // feedback already set this muscle's volume today
   const pick = day.items.map((t, i) => i).filter(i => !a.items[i].extra && !fbM.has(exById(day.items[i].ex).m) && (muscleCall(exById(day.items[i].ex).m) || {}).call !== "less" && extraOK(day.items[i], a.items[i]) && matesOK(a, day, i, (day.items[i].sets || 3) + 1)).sort((x, y) => P(y) - P(x) || x - y).slice(0, n);
@@ -4477,12 +4482,16 @@ function addBuildSets(a, day, ctx){
       if (it.target.why) it.target.why = it.target.why.split(was).join(r.join(", ")); }   // the note quotes the same reps as the headline
     it.extra = true; a.items[i] = it; matchMates(a, day, ctx, i); });
 }
+// Fasted: an exercise with 4 or more working sets marks its last one optional. Skipping it leaves the day out of the stall
+// read for that exercise (optSkip, set in finishSession), like running out of gas.
+function fastedDay(a){ a.items.forEach(it => { if (it.sets.filter(q => q.tag !== "W").length >= 4) it.optLast = true; }); }
 function savedDay(id){ const t = state.saved.find(z => z.id === id); return t ? { id:"saved:" + t.id, name:t.name, items:t.items.map(it => ({ ...it })), savedId:t.id } : null; }
 function startSession(day, rd){
   const ctx = sessionCtx(day ? day.id : null), on = tripOn(), away = day && day.away ? day.away : on && (!day || day.savedId) ? { trip:on.id, date:dkey(Date.now()) } : null;
   // hotel sets are few and hard: 1–2 reps short of failure (3–4 in an easier week), not the block's learning-week deload
   if (away){ ctx.intro = false; if (!ctx.easy) ctx.rir = [1, 2]; ctx.away = true; }
   if (rd) applyReady(ctx, rd.level);
+  if (fasted(rd)) ctx.fasted = true;
   if (lightOn()){ ctx.light = true; ctx.lighter = true; ctx.rir = ctx.rir.map(v => Math.min(4, v + 2)); }
   state.active = { id:uid(), dayId: day ? day.id : null, dayName: day ? day.name : "Workout", start:Date.now(), items: day ? day.items.map(it => buildSessionItem(it, ctx)) : [], lastDone:null,
     wk: day ? { week:ctx.week, weeks:ctx.weeks, intro:ctx.intro, rir:ctx.rir } : null, ready: rd || null, ...(ctx.light ? { light:true } : {}), ...(ctx.easy && day ? { easy:true } : {}) };
@@ -4490,6 +4499,7 @@ function startSession(day, rd){
   if (away){ state.active.away = away; state.active.wk = null; if (day && day.away) hotelFit(state.active, day, on || trips().find(t => t.id === away.trip)); }
   else { if (day && !day.savedId){ applyFeedback(state.active, day, ctx); addBuildSets(state.active, day, ctx); }
     if (day) pickCalibration(state.active, ctx, rd); }
+  if (ctx.fasted) fastedDay(state.active);
   try{ state.active.est = estTime(state.active.items.map(it => ({ x:exById(it.ex), sets:it.sets.length, rest:it.rest, ss:it.ss })), true); }catch(e){}
   state.tab = "train"; review = null; save(); render(); window.scrollTo(0,0); keepAwake();
 }
@@ -4604,7 +4614,8 @@ function checkPanel(){
 }
 function finishSession(){
   const a = state.active;
-  a.items = a.items.filter(it => it.sets.some(s => s.done)).map(it => ({ ...it, sets: it.sets.filter(s => s.done) }));
+  a.items = a.items.filter(it => it.sets.some(s => s.done)).map(it => { const { optLast, ...rest } = it, skip = optLast && !it.sets[it.sets.length - 1].done;
+    return { ...rest, ...(skip ? { optSkip:true } : {}), sets: it.sets.filter(s => s.done) }; });
   if (!a.items.length){ state.active = null; state.timer = null; save(); showToast("No sets were completed, so nothing was saved."); render(); return; }
   // PRs against everything before this workout
   const { prs, prk } = sessionPRs(a.items, undefined, !!a.away);

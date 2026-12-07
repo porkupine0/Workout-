@@ -395,9 +395,9 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     return { old:[readyScore(base), readyLevel(base)], oldLv:readyLevel({ level:'rough' }), noFedMid:[readyScore(mid), readyLevel(mid)], fastMid:[readyScore({ ...mid, fed:'fasted' }), readyLevel({ ...mid, fed:'fasted' })],
       ateMid:readyLevel({ ...mid, fed:'1-3' }), only:[readyScore({ fed:'fasted' }), readyLevel({ fed:'fasted' }), readyScore({ fed:'lt1' }), readyLevel({ fed:'lt1' }), readyScore({})],
       junk:readyScore({ ...base, fed:'toString' }), noFed:readyScore({ ...mid, fed:'3+' }, true), fo:[fuelOnly({ fed:'3+' }), fuelOnly({ ...base, fed:'3+' }), fuelOnly({ level:'off' })] }; });
-  ok(fuelT.old.join() === '1,normal' && fuelT.oldLv === 'rough' && fuelT.noFedMid.join() === '-1,normal' && fuelT.fastMid.join() === '-2,off' && fuelT.ateMid === 'normal'
-    && fuelT.only.join() === '-1,normal,0,normal,0' && fuelT.junk === 1 && fuelT.noFed === -1 && fuelT.fo.join() === 'true,false,false',
-    'fuel: unanswered or older check-ins score as before, 3+ h or fasted is −1, a fuel-only check-in scores without NaN, fatigue can leave fuel out', JSON.stringify(fuelT));
+  ok(fuelT.old.join() === '1,normal' && fuelT.oldLv === 'rough' && fuelT.noFedMid.join() === '-1,normal' && fuelT.fastMid.join() === '-1,normal' && fuelT.ateMid === 'normal'
+    && fuelT.only.join() === '0,normal,0,normal,0' && fuelT.junk === 1 && fuelT.noFed === -1 && fuelT.fo.join() === 'true,false,false',
+    'fuel: unanswered or older check-ins score as before, fuel never changes the score (so never the weights), a fuel-only check-in scores without NaN, fatigue can leave fuel out', JSON.stringify(fuelT));
   const gasH = await p.evaluate(() => { const old = JSON.stringify(state), PD = 'Wide-Grip Lat Pulldown', H = Array(4).fill({ s:[[140,10],[140,9],[140,8]] });
     const tpl = { ex:lib().find(e => e.n === PD).id, sets:3, lo:8, hi:12 }, ctx = { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] };
     const flat = __T(PD, H), run = g => { state.sessions[3].gas = g; expoCache.key = ''; const t = targetFor(tpl, ctx), h = exposures(tpl.ex)[3]; return { flag:t.flag || null, bad:h.bad, light:h.light }; };
@@ -411,6 +411,19 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     return [gasHit(L, 0, 4), gasHit(L, 1, 4), gasHit(L, 2, 4), gasHit(L, 3, 4), gasHit(L, 0, 1), gasHit(L, 1, 5), gasHit(L, 2, 5), gasHit(E, 0, 4), gasHit(N, 3, 4), gasHit({}, 3, 4)].join(); });
   ok(gasHalf === 'false,false,true,true,true,false,true,true,false,false',
     'ran out of gas near the end excuses only the back half of the workout; early on excuses all of it', gasHalf);
+  const fastT = await p.evaluate(() => { const old = JSON.stringify(state), r = {}, PD = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, R = lib().find(e => e.n === 'Barbell Row').id;
+    state.trips = []; state.sessions = []; state.active = null; summary = null; ready = null;
+    state.days = [{ id:'dF', name:'Pull', items:[{ ex:PD, sets:4, lo:8, hi:12, rest:90 }, { ex:R, sets:3, lo:6, hi:10, rest:120 }] }];
+    startSession(state.days[0], { fed:'fasted', level:'normal' }); const a = state.active;
+    r.opt = a.items.map(it => !!it.optLast); r.extra = a.items.some(it => it.extra); r.label = !!document.getElementById('opt-0');
+    a.items.forEach(it => it.sets.forEach((q, k) => { if (q.tag !== 'W' && !(it.optLast && k === it.sets.length - 1)){ q.w = '100'; q.r = '10'; q.done = true; } }));
+    finishSession(); const sv = state.sessions[0]; r.saved = sv.items.map(it => [!!it.optSkip, 'optLast' in it]); r.bad = exposures(PD).slice(-1)[0].bad; r.badR = exposures(R).slice(-1)[0].bad;
+    // fed normally: nothing optional
+    state.active = null; summary = null; startSession(state.days[0], { fed:'1-3', level:'normal' }); r.fed = state.active.items.some(it => it.optLast);
+    const c = { sessions:[{ id:'x', items:[{ ex:PD, optSkip:'yes', optLast:true, sets:[] }] }] }; cleanState(c); r.clean = ['optSkip' in c.sessions[0].items[0], c.sessions[0].items[0].optLast];
+    state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return r; });
+  ok(fastT.opt.join() === 'true,false' && !fastT.extra && fastT.label && JSON.stringify(fastT.saved) === '[[true,false],[false,false]]' && fastT.bad && !fastT.badR && !fastT.fed && fastT.clean.join() === 'false,true',
+    'fasted: the last set of a 4-set exercise is optional and skipping it is excused; no extra sets; fed days unchanged; junk cleaned', JSON.stringify(fastT));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
     const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;
@@ -455,7 +468,7 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     ready = null; state.tab = 'history'; render(); r.hist = document.querySelector('.sess span.sm.num').innerText; r.histRow = has('gh-0-late');
     state = JSON.parse(old); ready = null; summary = null; render(); return r; });
   ok(gasUI.sheet.join() === 'true,false,0,false' && gasUI.hint && gasUI.rd === '{"fed":"fasted","level":"normal"}' && gasUI.sum && gasUI.gas1 === 'late' && gasUI.gas2 === 'early' && gasUI.gas3 && gasUI.skip
-    && gasUI.full.join() === 'true,true,0,true' && gasUI.rd2 === '{"sleep":"730-815","sore":"2","energy":"3","level":"normal"}' && gasUI.hint2 && gasUI.never[0] === false && gasUI.never[1] === '{"fed":"3+","level":"normal"}' && gasUI.after
+    && gasUI.full.join() === 'true,true,0,true' && gasUI.rd2 === '{"sleep":"730-815","sore":"2","energy":"3","level":"normal"}' && !gasUI.hint2 && gasUI.never[0] === false && gasUI.never[1] === '{"fed":"3+","level":"normal"}' && gasUI.after
     && /last ate 3\+ h before/.test(gasUI.hist) === false && /fasted/.test(gasUI.hist) && /ran out of gas near the end/.test(gasUI.hist) && gasUI.histRow,
     'fuel sheet with the check-in off, four-row check-in with it on, ran out of gas on the summary and in History', JSON.stringify(gasUI));
   // swapping the second exercise of a superset after a round keeps the pair together; removing a done set asks first
