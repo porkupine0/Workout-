@@ -183,3 +183,22 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - With "Only to save time", Shorter means fewer supersets, since days already fit.
 - New lifters' plans are trimmed to time with Standard rests, so Shorter finishes sooner instead of adding sets (at most 1 extra set a day from the shorter moves between exercises).
 - Saved workouts aren't trimmed. Changing goal from strength to another goal while on Shorter leaves main lifts at their long rest until Shorter is switched off and on.
+
+## Fuel check and ran out of gas (built)
+
+**Why:** the user ran out of gas mid-workout and couldn't finish a couple of 4th sets. The app now asks when you last ate before a workout and whether you ran out of gas after, so the pattern shows up and a gas-out day doesn't read as a stall. The points are a starting guess (judgment, no research yet); they live in one constant, `READY_PTS.fed`, for a research pass to tune.
+
+**As built:**
+- The readiness check-in has a 4th row, Last ate: within 1 h / 1–3 h / 3+ h / fasted. Within 1 h and 1–3 h score 0, 3+ h and fasted −1. It's never preselected; left blank, and in every check-in saved before it existed, it scores 0, so older check-ins give the same score and level as before. 3+ h or fasted shows one hint: have something small now.
+- With the check-in off, starting a program day or a saved workout still shows a one-question sheet (Last ate? + Start + Skip). Its answer is saved as the session's `ready: { fed, level }` and scored the same way; alone it can't reach "off" with today's points. "Start, and stop asking" turns off the full check-in only and keeps a fuel answer already given. No setting turns the fuel question off; Skip starts with no check-in.
+- Fatigue trends (the "whole-body fatigue" box) leave fuel out: it's fuel, not recovery. Fuel-only check-ins don't count there.
+- The workout summary asks "Ran out of gas?": No / Near the end / Early on (`sess.gas`), changeable, and tapping your answer again clears it. History details have the same row, so it can be answered later.
+- Near the end or early on sets the history `bad` flag: the day doesn't count toward a stall, a slide or a block's "stuck" read, unless you made progress anyway. It doesn't block PRs, doesn't make it a light day, and "last time" still points at it.
+- Once there are 3 gas-outs among workouts with both answers, and 3 such workouts on each side, a line shows on the summary (after answering) and at the top of History: "Ran out of gas 3 of 4 times you hadn't eaten within 3 h, 0 of 3 when you had."
+- History lines show "last ate 3+ h before" / "fasted" and "ran out of gas …". Claude sees fuel and gas per workout, the pattern line, and a block's fuel and gas counts in the block review.
+- `cleanState` drops a `fed` or `gas` that isn't one of the choices; backup restore and merge keep valid ones.
+
+**Known limits:**
+- Hotel trip days and empty workouts start without any check-in, as before, so they don't ask about fuel. Their gas answer is stored; hotel days already don't feed home targets.
+- Merge keeps this phone's copy of a workout both devices have, so a gas answer given on the other device for that workout is lost.
+- The pattern counts all time, hotel workouts included.

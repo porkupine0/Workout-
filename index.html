@@ -114,7 +114,7 @@ textarea{min-height:90px;resize:vertical;font-size:max(16px, 0.765rem)}
 .fbrow>span:first-child{min-width:84px}.fbx>span:first-child{flex-basis:100%}
 .fbpanel .chip{font-size:0.765rem;padding:6px 10px}
 .fbl{font-size:0.706rem;font-weight:700;opacity:.75;min-width:52px}
-.fbpanel .chip[aria-pressed="true"]{background:#fff;color:#111;border-color:#fff;box-shadow:0 0 0 2px #111 inset}
+.fbpanel .chip[aria-pressed="true"],.summary .gasrow .chip[aria-pressed="true"]{background:#fff;color:#111;border-color:#fff;box-shadow:0 0 0 2px #111 inset}
 .svlist{display:flex;flex-direction:column;gap:8px;margin:8px 0}
 .svrow{display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center}
 .svn{grid-column:1/-1;font-weight:600;font-size:0.824rem}
@@ -2648,7 +2648,7 @@ const FB_SORE = ["No", "A bit", "Still sore"], FB_STIM = ["Barely", "Good", "Gre
 function fbMuscles(sess){ return [...new Set(sess.items.filter(it => it.sets.some(q => q.done && q.tag !== "W")).map(it => exById(it.ex).m).filter(m => LIFT_MUSCLES.includes(m) && m !== "Core"))]; }
 // "Ran out of gas?" after a workout: one tap, changeable, also from History
 function gasRow(s, id){
-  return `<div class="fbrow" id="${id}"><span>Ran out of gas?</span><span class="chips">${Object.entries(GAS).map(([v, l]) => `<button class="chip" data-act="gasSet" data-sid="${esc(s.id)}" data-v="${v}" id="${id}-${v}" aria-pressed="${s.gas === v}">${l}</button>`).join("")}</span></div>`;
+  return `<div class="fbrow gasrow" id="${id}"><span>Ran out of gas?</span><span class="chips">${Object.entries(GAS).map(([v, l]) => `<button class="chip" data-act="gasSet" data-sid="${esc(s.id)}" data-v="${v}" id="${id}-${v}" aria-pressed="${s.gas === v}">${l}</button>`).join("")}</span></div>`;
 }
 // Once you've run out of gas 3 times, how often it happened when you hadn't eaten within 3 h vs when you had.
 // Only workouts with both answers count, and each side needs 3 of them.
