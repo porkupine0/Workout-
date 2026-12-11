@@ -3556,7 +3556,7 @@ async function askClaude({ system, content, schema, effort = "medium", timeout =
     res = stream ? await client.beta.messages.stream(req).finalMessage() : await client.beta.messages.create(req);
   }catch(e){ throw aiErr(e, A); }
   if (res.stop_reason === "refusal") throw { kind:"refused" };
-  if (res.stop_reason === "max_tokens") throw { kind:"bad" };
+  if (res.stop_reason === "max_tokens") throw { kind:"long" };
   const block = (res.content || []).find(b => b.type === "text");
   if (!block) throw { kind:"bad" };
   try{ return JSON.parse(block.text); }catch(e){ throw { kind:"bad" }; }
@@ -3583,6 +3583,7 @@ function aiErrText(e){
     : k === "badreq" ? `Claude couldn't take that request.${d}`
     : k === "busy" ? "Claude is busy right now. Try again in a minute."
     : k === "refused" ? "Claude declined to answer that one. Try wording it differently."
+    : k === "long" ? "Claude ran out of room before it finished writing. Try again."
     : k === "bad" ? "The answer came back in an unexpected shape. Try again."
     : `Something went wrong talking to Claude.${d}`;
 }
@@ -4064,9 +4065,10 @@ function checkPlan(plan){
   return { hard, soft };
 }
 async function blockCall(content){
-  const go = effort => askClaude({ system:aiSystem(), content:[{ type:"text", text:content }], schema:BLOCK_SCHEMA, effort, timeout:900000, maxTokens:64000, stream:true });
-  try{ return toPlan(await go("max")); }
-  catch(e){ if (e && e.kind === "badreq" && /effort|max/i.test(e.detail || "")) return toPlan(await go("high")); throw e; }
+  const go = effort => askClaude({ system:aiSystem(), content:[{ type:"text", text:content }], schema:BLOCK_SCHEMA, effort, timeout:900000, maxTokens:128000, stream:true });
+  // high, not max: max ran past 30 minutes and could use up its output room thinking
+  try{ return toPlan(await go("high")); }
+  catch(e){ if (e && e.kind === "long") return toPlan(await go("medium")); throw e; }
 }
 const fixText = (base, plan, chk, extra, crit) => `${base}\n\nYour plan so far:\n${planJSON(plan)}\n\n${extra || ""}${crit && crit.length ? `A second, independent coach reviewed it. Fix every major point; apply the minor ones where they genuinely help:\n${crit.map(i => `- [${i.severity}] ${i.problem} Fix: ${i.fix}`).join("\n")}\n` : ""}${chk.hard.length ? `The app checked it and found these problems. Fix every one:\n${chk.hard.map(t => `- ${t}`).join("\n")}\n` : ""}${chk.soft.length ? `Also look again at these. Change them, or keep them only with a clear reason in the note:\n${chk.soft.map(t => `- ${t}`).join("\n")}\n` : ""}Return the full corrected plan. Keep everything that already works.`;
 // plan, check, and send it back to fix what's off (up to 2 rounds), keeping the best version
@@ -4112,29 +4114,32 @@ async function aiBlockGo(){
       if (!live()) return;
     }
     const angles = pref.depth === "deep" ? ANGLES : [null];
-    stage(angles.length > 1 ? "Claude is writing 3 different plans at its highest effort" : "Claude is thinking through your block at its highest effort");
+    stage(angles.length > 1 ? "Claude is writing 3 different plans" : "Claude is thinking through your block");
     const got = await Promise.allSettled(angles.map(a => blockCall(a ? `${base}\n\nApproach for this draft: ${a}.` : base)));
     if (!live()) return;
     const plans = got.map((g, k) => g.status === "fulfilled" ? Object.assign(g.value, { angle:angles[k] ? angles[k].split(":")[0] : "", chk:checkPlan(g.value) }) : null).filter(Boolean);
     if (!plans.length) throw got[0].reason;
     stage(plans.length > 1 ? "A second Claude, acting as a skeptical coach, is comparing the plans and picking the best" : "A second Claude, acting as a skeptical coach, is reviewing the plan");
     let crit = null;
-    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"max", timeout:900000, maxTokens:32000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
+    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"high", timeout:900000, maxTokens:64000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
     if (!live()) return;
     let plan = crit && plans[crit.pick] ? plans[crit.pick] : [...plans].sort((a, b) => a.chk.hard.length - b.chk.hard.length)[0], chk = plan.chk;
     const issues = crit ? (crit.issues || []).slice(0, 12) : [];
     ai.critic = crit ? { verdict:String(crit.verdict || ""), issues, n:plans.length, angle:plan.angle } : null;
     if (chk.hard.length || chk.soft.length || issues.length){
       stage(`Claude is revising: ${plural(chk.hard.length + chk.soft.length + issues.length, "point")} from the checks and the second coach`);
-      const p2 = await blockCall(fixText(base, plan, chk, "", issues)), c2 = checkPlan(p2);
-      if (!live()) return;
-      if (c2.hard.length <= chk.hard.length){ plan = p2; chk = c2; }
-      if (chk.hard.length){
-        stage(`The app's check still found ${plural(chk.hard.length, "thing")}. Claude is fixing ${chk.hard.length > 1 ? "them" : "it"}`);
-        const p3 = await blockCall(fixText(base, plan, { hard:chk.hard, soft:[] })), c3 = checkPlan(p3);
+      // a failed revision keeps the plan already written instead of throwing it away
+      try{
+        const p2 = await blockCall(fixText(base, plan, chk, "", issues)), c2 = checkPlan(p2);
         if (!live()) return;
-        if (c3.hard.length <= chk.hard.length){ plan = p3; chk = c3; }
-      }
+        if (c2.hard.length <= chk.hard.length){ plan = p2; chk = c2; }
+        if (chk.hard.length){
+          stage(`The app's check still found ${plural(chk.hard.length, "thing")}. Claude is fixing ${chk.hard.length > 1 ? "them" : "it"}`);
+          const p3 = await blockCall(fixText(base, plan, { hard:chk.hard, soft:[] })), c3 = checkPlan(p3);
+          if (!live()) return;
+          if (c3.hard.length <= chk.hard.length){ plan = p3; chk = c3; }
+        }
+      }catch(e){ if (!live()) return; ai.reviseErr = aiFail(e); }
     }
     ai.plan = plan; ai.checks = chk; ai.base = base; ai.use = true;
   }catch(e){ if (live()) ai.err = aiFail(e); }
@@ -4156,7 +4161,7 @@ async function aiBlockRevise(){
 function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); sets += n + d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); if (n) days++; }); return { sets, days }; }
 function aiBlockPanel(){
   const ai = review.ai;
-  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans at its highest effort, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
+  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans it carefully, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
     <div class="btnrow"><button class="small" data-act="aiSetup" id="aiSetupB">Set it up</button></div></div>`;
   if (!ai) return `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Plan it with Claude</b><span class="hint">Claude reads everything: your answers above, how every lift did this block and before, stalls and why, superset fatigue and your check-ins, plus the research the app follows. Then the app checks each day's time, each muscle's sets and days, and every superset pair, and sends it back to fix anything off. It takes a few minutes and uses more API credit than a quick question. The app's plan stays too, so you can compare.</span>
     <div class="gfield"><span class="gl">How deep</span><div class="chips"><button class="chip" data-act="aiDepth" data-v="standard" id="aiDepth-standard" aria-pressed="${state.aiPlan.depth !== "deep"}">One plan, reviewed</button><button class="chip" data-act="aiDepth" data-v="deep" id="aiDepth-deep" aria-pressed="${state.aiPlan.depth === "deep"}">3 plans, best one picked</button></div>
@@ -4174,6 +4179,7 @@ function aiBlockPanel(){
     ${c.soft.length ? `<p class="hint">Worth a look: ${c.soft.map(esc).join(" ")} Claude's note on it says why.</p>` : ""}
     ${ai.critic ? `<details><summary style="cursor:pointer;font-weight:700">🧐 Second coach's review${ai.critic.n > 1 ? ` (picked the ${esc(ai.critic.angle.toLowerCase())} plan of ${ai.critic.n})` : ""}</summary><p class="hint" style="margin-top:6px">${esc(ai.critic.verdict)}</p>${ai.critic.issues.length ? `<p class="hint" style="font-size:0.765rem">It raised ${plural(ai.critic.issues.length, "point")}, and Claude revised the plan for them:</p>${ai.critic.issues.map(i => `<p class="why">${i.severity === "major" ? "❗" : "•"} ${esc(i.problem)} <i>${esc(i.fix)}</i></p>`).join("")}` : ""}</details>` : ai.criticErr ? `<p class="hint">The second coach couldn't review it this time (${esc(ai.criticErr)}). The app's checks still ran.</p>` : ""}
     ${ai.research ? `<details><summary style="cursor:pointer;font-weight:700">🔬 Research Claude found</summary><p class="hint" style="margin-top:6px;white-space:pre-wrap">${esc(ai.research)}</p></details>` : ai.researchErr ? `<p class="hint">Couldn't search for research (${esc(ai.researchErr)}), so Claude planned from what it knows.</p>` : ""}
+    ${ai.reviseErr ? `<p class="hint">The revision step didn't finish (${esc(ai.reviseErr)}), so this is Claude's plan before revising. The app's checks below still apply.</p>` : ""}
     ${ai.plan.roadmap && ai.plan.roadmap.length ? `<div><b>🗺️ Roadmap</b>${ai.plan.roadmap.map(x => `<p class="why">Block ${x.block} · ${x.weeks} wk: ${esc(x.focus)}</p>`).join("")}</div>` : ""}
     <div class="gfield"><span class="gl">Which plan to start</span><div class="chips"><button class="chip" data-act="aiUse" data-v="1" id="aiUse-1" aria-pressed="${ai.use}">Claude's plan</button><button class="chip" data-act="aiUse" data-v="0" id="aiUse-0" aria-pressed="${!ai.use}">The app's plan</button></div></div>
     <div class="gfield"><label class="gl" for="aiAskIn">Want something changed?</label><textarea id="aiAskIn" rows="2" maxlength="400" placeholder="e.g. swap hack squat for leg press, more arm work on day 3">${esc(ai.ask || "")}</textarea>
