@@ -4066,8 +4066,9 @@ function checkPlan(plan){
 }
 async function blockCall(content){
   const go = effort => askClaude({ system:aiSystem(), content:[{ type:"text", text:content }], schema:BLOCK_SCHEMA, effort, timeout:900000, maxTokens:128000, stream:true });
-  try{ return toPlan(await go("max")); }
-  catch(e){ if (e && (e.kind === "long" || (e.kind === "badreq" && /effort|max/i.test(e.detail || "")))) return toPlan(await go("high")); throw e; }
+  // high, not max: max ran past 30 minutes and could use up its output room thinking
+  try{ return toPlan(await go("high")); }
+  catch(e){ if (e && e.kind === "long") return toPlan(await go("medium")); throw e; }
 }
 const fixText = (base, plan, chk, extra, crit) => `${base}\n\nYour plan so far:\n${planJSON(plan)}\n\n${extra || ""}${crit && crit.length ? `A second, independent coach reviewed it. Fix every major point; apply the minor ones where they genuinely help:\n${crit.map(i => `- [${i.severity}] ${i.problem} Fix: ${i.fix}`).join("\n")}\n` : ""}${chk.hard.length ? `The app checked it and found these problems. Fix every one:\n${chk.hard.map(t => `- ${t}`).join("\n")}\n` : ""}${chk.soft.length ? `Also look again at these. Change them, or keep them only with a clear reason in the note:\n${chk.soft.map(t => `- ${t}`).join("\n")}\n` : ""}Return the full corrected plan. Keep everything that already works.`;
 // plan, check, and send it back to fix what's off (up to 2 rounds), keeping the best version
@@ -4113,14 +4114,14 @@ async function aiBlockGo(){
       if (!live()) return;
     }
     const angles = pref.depth === "deep" ? ANGLES : [null];
-    stage(angles.length > 1 ? "Claude is writing 3 different plans at its highest effort" : "Claude is thinking through your block at its highest effort");
+    stage(angles.length > 1 ? "Claude is writing 3 different plans" : "Claude is thinking through your block");
     const got = await Promise.allSettled(angles.map(a => blockCall(a ? `${base}\n\nApproach for this draft: ${a}.` : base)));
     if (!live()) return;
     const plans = got.map((g, k) => g.status === "fulfilled" ? Object.assign(g.value, { angle:angles[k] ? angles[k].split(":")[0] : "", chk:checkPlan(g.value) }) : null).filter(Boolean);
     if (!plans.length) throw got[0].reason;
     stage(plans.length > 1 ? "A second Claude, acting as a skeptical coach, is comparing the plans and picking the best" : "A second Claude, acting as a skeptical coach, is reviewing the plan");
     let crit = null;
-    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"max", timeout:900000, maxTokens:64000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
+    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"high", timeout:900000, maxTokens:64000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
     if (!live()) return;
     let plan = crit && plans[crit.pick] ? plans[crit.pick] : [...plans].sort((a, b) => a.chk.hard.length - b.chk.hard.length)[0], chk = plan.chk;
     const issues = crit ? (crit.issues || []).slice(0, 12) : [];
@@ -4160,7 +4161,7 @@ async function aiBlockRevise(){
 function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); sets += n + d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); if (n) days++; }); return { sets, days }; }
 function aiBlockPanel(){
   const ai = review.ai;
-  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans at its highest effort, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
+  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans it carefully, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
     <div class="btnrow"><button class="small" data-act="aiSetup" id="aiSetupB">Set it up</button></div></div>`;
   if (!ai) return `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Plan it with Claude</b><span class="hint">Claude reads everything: your answers above, how every lift did this block and before, stalls and why, superset fatigue and your check-ins, plus the research the app follows. Then the app checks each day's time, each muscle's sets and days, and every superset pair, and sends it back to fix anything off. It takes a few minutes and uses more API credit than a quick question. The app's plan stays too, so you can compare.</span>
     <div class="gfield"><span class="gl">How deep</span><div class="chips"><button class="chip" data-act="aiDepth" data-v="standard" id="aiDepth-standard" aria-pressed="${state.aiPlan.depth !== "deep"}">One plan, reviewed</button><button class="chip" data-act="aiDepth" data-v="deep" id="aiDepth-deep" aria-pressed="${state.aiPlan.depth === "deep"}">3 plans, best one picked</button></div>
