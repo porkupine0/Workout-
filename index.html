@@ -3788,10 +3788,19 @@ function cleanAiItems(list){
 }
 // Minutes for a workout: 5 min general warm-up; per exercise 1 min to set up, plus about 3 min of ramp-up sets before a
 // big lift; each set about 50 s (big lifts), 45 s (compounds) or 40 s (isolation) of work, with its rest between sets.
-// A superset alternates the two exercises with ~20 s to switch and one rest per round, about 75% of the longer rest,
-// because each muscle already rests while the other one works.
+// A superset alternates the two exercises with ~20 s to switch and one rest per round (ssRoundRest), so each muscle
+// still gets its own rest counting the other exercise's set.
 const workSec = x => (x.t === "time" ? 45 : ({ heavy:50, comp:45, iso:40 }[klass(x)] || 45)) * (isUni(x) ? 1.8 : 1);   // one side at a time: both sides per set
 const rampSec = x => klass(x) === "heavy" ? 180 : 0;
+// Superset round rest. What matters is how long each muscle rests between its own sets: past about 60–90 s adds little
+// for growth (Singer 2024 meta-analysis), and heavy lifts keep their longer rest. In a superset a muscle also rests while
+// you switch and do the other exercise, so the round rest only tops that up to each exercise's own rest. Rest between
+// the two exercises is just the switch: short or no rest between paired sets keeps performance (Maia 2014; Robbins 2010).
+const SS_SWITCH = 20;
+function ssRoundRest(a, b){   // a, b: { x, rest }
+  const ra = a.rest || restFor(a.x), rb = b.rest || restFor(b.x);
+  return Math.max(30, Math.round(Math.max(ra - SS_SWITCH - workSec(b.x), rb - SS_SWITCH - workSec(a.x)) / 5) * 5);
+}
 // How your real workouts compare with the estimate: the middle of your last 8 (ignoring ones left running or cut
 // short), kept between 0.75× and 1.35×. Needs 3 workouts before it changes anything.
 function timeFactor(){
@@ -3807,7 +3816,7 @@ function estTime(list, raw){   // list: [{ x:exercise, sets, rest, ss }]
     sec += 60 + rampSec(a.x);
     if (b){
       const rb = b.rest || restFor(b.x), n = Math.max(a.sets, b.sets), m = Math.min(a.sets, b.sets), big = a.sets >= b.sets ? a : b;
-      sec += 60 + rampSec(b.x) + m * (workSec(a.x) + workSec(b.x) + 20) + (n - m) * workSec(big.x) + (n - 1) * Math.max(ra, rb) * .75;
+      sec += 60 + rampSec(b.x) + m * (workSec(a.x) + workSec(b.x) + 20) + (n - m) * workSec(big.x) + (m - 1) * ssRoundRest(a, b) + (n - m) * (big === a ? ra : rb);
       i++;
     } else sec += a.sets * workSec(a.x) + (a.sets - 1) * ra;
   }
@@ -3964,7 +3973,7 @@ function readyText(A){
   const c = {}; R.forEach(x => { c[x.ready.level] = (c[x.ready.level] || 0) + 1; });
   return `Pre-workout check-ins this block: ${Object.entries(c).map(([k, n]) => `${n} ${READY_WORD[k] || k}`).join(", ")} (of ${R.length}).`;
 }
-const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch and one rest per round of about 75% of the longer rest.`;
+const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch, then one rest per round: just enough that each muscle gets its own rest_seconds counting the other exercise's set (at least 30 s). Example: a press with 150 s rest and a curl with 75 s rest get about 90 s per round.`;
 function bodyText(){
   const g = state.goals, out = [], lw = latest("w"), wt = weightTrend(), wa = latest("waist");
   const prof = [g.age ? `${g.age} years old` : "", g.sex === "m" ? "male" : g.sex === "f" ? "female" : "", g.height ? `${g.height} tall` : ""].filter(Boolean).join(", ");
@@ -4021,7 +4030,7 @@ function blockContent(){
 - Every day must fit ${g.minutes} minutes by the timing rule. Add up each day before you answer.
 - Balance the week: every major muscle gets enough sets for their goals${g.split === "bro" ? "" : ", spread over at least 2 days when it gets 8 or more"}, and nothing is trained hard on back-to-back days if you can avoid it.
 - Supersets: set superset_with_next on the first exercise of a pair; the next exercise in the list is its partner. Only pair exercises that don't overlap by the rule above.
-- rest_seconds: rest between sets (for a superset, the rest after each round).
+- rest_seconds: rest each exercise's muscles need between their own sets. In a superset give each exercise its normal rest; the app works out the shorter rest per round, since each muscle also rests during the other exercise.
 - Order each day: priority muscles first, then heavy compounds, other compounds and isolation, with core and calves last.
 - "when": the weekday(s) for this workout from their usual week, e.g. "Mon" or "Mon or Tue". Put workouts on their lift days, keep hard leg work off the day before a sport day, and spread days that train the same muscles apart.
 - "roadmap": the next 2–3 blocks including this one (block ${b.n + 1} first), each with its weeks and a short focus, aimed at their date or longer-term goal if they have one, otherwise at their main goal.
@@ -4680,7 +4689,8 @@ document.addEventListener("click", e => {
           const its = state.active.items, next = its.find((q, i) => i > x && q.sets.some(z => !z.done)) || its.find(q => q.sets.some(z => !z.done));
           const tr = transitionRest(unit.map(q => ({ x:exById(q.ex), rest:q.rest })), { x:exById(next.ex), rest:next.rest });
           startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
-        } else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, prevIt ? `Next round: ${exById(prevIt.ex).n}` : `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
+        } else if (prevIt && prevIt.sets.some(z => !z.done)) startTimer(s.tag === "W" ? Math.min(60, it.rest) : ssRoundRest({ x:exById(prevIt.ex), rest:prevIt.rest }, { x:ex, rest:it.rest }), `Next round: ${exById(prevIt.ex).n}`);
+        else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
       else state.timer = null;
       // a card above may shrink to one line on this tap: keep the tapped row where your thumb is, then show the next set
       { const y0 = b.getBoundingClientRect().top; save(); render(); const nb = document.getElementById(b.id); if (nb){ const d = nb.getBoundingClientRect().top - y0; if (Math.abs(d) > 1) window.scrollBy(0, d); } }
