@@ -4028,10 +4028,11 @@ function blockContent(){
 - "focus": a few words on the day's emphasis. "note": one short sentence on why that exercise is there and, for a stalled lift, what changed. "summary": 3–4 sentences on what changes from this block and why.`].filter(Boolean).join("\n\n");
 }
 const planJSON = plan => JSON.stringify({ summary:plan.summary, roadmap:plan.roadmap || [], days:plan.days.map(d => ({ name:d.name, when:d.when || "", focus:d.focus || "", exercises:d.items.map(it => ({ exercise:exById(it.ex).n, sets:it.sets, rep_low:it.lo, rep_high:it.hi, rest_seconds:it.rest, superset_with_next:!!it.ss, note:it.note || "" })) })) });
+const clip = (t, n) => t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…";
 function toPlan(res){
   const days = (Array.isArray(res.days) ? res.days : []).slice(0, 7).map((d, i) => { const c = cleanAiItems(d && d.exercises), name = String((d && d.name) || "").trim().slice(0, 24); return { name:name || `Day ${i + 1}`, when:String((d && d.when) || "").trim().slice(0, 30), focus:String((d && d.focus) || "").trim().slice(0, 80), items:c.items, missing:c.missing }; }).filter(d => d.items.length);
   if (!days.length) throw { kind:"bad" };
-  const roadmap = (Array.isArray(res.roadmap) ? res.roadmap : []).slice(0, 4).map(x => ({ block:clampI(x.block, 1, 999, 1), weeks:clampI(x.weeks, 1, 16, 6), focus:String(x.focus || "").trim().slice(0, 160) })).filter(x => x.focus);
+  const roadmap = (Array.isArray(res.roadmap) ? res.roadmap : []).slice(0, 4).map(x => ({ block:clampI(x.block, 1, 999, 1), weeks:clampI(x.weeks, 1, 16, 6), focus:clip(String(x.focus || "").trim(), 400) })).filter(x => x.focus);
   return { summary:String(res.summary || "").trim(), days, roadmap };
 }
 // The app's own check of a plan: time, balance, frequency, superset overlap, library names. Hard problems go back to Claude.
