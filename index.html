@@ -3570,7 +3570,9 @@ function aiErr(e, A){
   if (e instanceof A.APIConnectionTimeoutError) return { kind:"timeout" };
   if (e instanceof A.APIConnectionError) return { kind:"offline" };
   if (e instanceof A.APIError) return { kind:e.status >= 500 ? "busy" : "api", detail };
-  return { kind:"api", detail:String((e && e.message) || "") };
+  const msg = String((e && e.message) || "");
+  if (e instanceof TypeError || /load failed|network|failed to fetch|aborted/i.test(msg)) return { kind:"dropped" };
+  return { kind:"api", detail:msg };
 }
 function aiErrText(e){
   const k = e && e.kind, d = e && e.detail ? ` (${e.detail})` : "";
@@ -3583,6 +3585,7 @@ function aiErrText(e){
     : k === "badreq" ? `Claude couldn't take that request.${d}`
     : k === "busy" ? "Claude is busy right now. Try again in a minute."
     : k === "refused" ? "Claude declined to answer that one. Try wording it differently."
+    : k === "dropped" ? "The connection to Claude dropped. This happens if the phone locks or the app goes to the background. Try again with the app open."
     : k === "long" ? "Claude ran out of room before it finished writing. Try again."
     : k === "bad" ? "The answer came back in an unexpected shape. Try again."
     : `Something went wrong talking to Claude.${d}`;
@@ -4054,7 +4057,7 @@ function checkPlan(plan){
     const M = P.plan[m]; if (!M || M.target == null) return;
     const { sets, days } = aiSets(plan, m), lo = M.prio ? M.target - 1 : Math.max(MAJOR.has(m) ? 6 : 2, M.target - 4), hi = M.target + 5;
     if (sets < lo) hard.push(`${m}: ${sets} hard sets a week. Aim for about ${M.target}, at least ${lo}${M.prio ? ", since it's a priority" : ""}.`);
-    else if (sets > hi) hard.push(`${m}: ${sets} hard sets a week is more than it likely pays off, with diminishing returns. Aim for about ${M.target}, no more than ${hi}.`);
+    else if (sets > hi) (sets > hi + 3 ? hard : soft).push(`${m}: ${sets} hard sets a week is more than it likely pays off, with diminishing returns. Aim for about ${M.target}, no more than ${hi}.`);
     if (g.split !== "bro" && review.days >= 2 && sets >= 8 && days < 2) hard.push(`${m}: all ${sets} sets are on one day. Spread them over at least 2 days.`);
   });
   const angles = m => plan.days.flatMap(d => d.items.map(it => exById(it.ex)).filter(x => x.m === m).map(angleOf));
@@ -4121,7 +4124,8 @@ async function aiBlockGo(){
     if (!plans.length) throw got[0].reason;
     stage(plans.length > 1 ? "A second Claude, acting as a skeptical coach, is comparing the plans and picking the best" : "A second Claude, acting as a skeptical coach, is reviewing the plan");
     let crit = null;
-    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"high", timeout:900000, maxTokens:64000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
+    const critic = () => askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"high", timeout:900000, maxTokens:64000, stream:true });
+    try{ crit = await critic(); }catch(e){ if (e && (e.kind === "dropped" || e.kind === "busy") && live()){ try{ crit = await critic(); }catch(e2){ ai.criticErr = aiFail(e2); } } else ai.criticErr = aiFail(e); }
     if (!live()) return;
     let plan = crit && plans[crit.pick] ? plans[crit.pick] : [...plans].sort((a, b) => a.chk.hard.length - b.chk.hard.length)[0], chk = plan.chk;
     const issues = crit ? (crit.issues || []).slice(0, 12) : [];
@@ -4158,7 +4162,7 @@ async function aiBlockRevise(){
   if (review === r && r.ai === ai){ ai.busy = false; render(); }
 }
 // weekly sets and days for a muscle in Claude's plan, for the review table
-function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); sets += n + d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); if (n) days++; }); return { sets, days }; }
+function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); const help = d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); sets += n + help; if (n || help >= 2) days++; }); return { sets, days }; }
 function aiBlockPanel(){
   const ai = review.ai;
   if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans it carefully, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
