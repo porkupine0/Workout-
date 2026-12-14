@@ -1365,7 +1365,7 @@ function targetForBase(tpl, ctx){
   let stalled = G.length >= 4 && Ga.length >= 3 && !L3.some(h => h.improved), restalled = false;
   if (recovering){
     const P = H.slice(rsAt).filter(h => !h.bad || h.improved);
-    restalled = P.length >= 4 && P.slice(-3).every(h => { const before = P.slice(0, P.indexOf(h)); return h.score <= Math.max(...before.map(b => b.score)) * 1.005 && h.day <= Math.max(...before.map(b => b.day)); });
+    restalled = P.length >= 4 && P.slice(-3).every(h => { if (h.at <= dlAt) return false; const before = P.slice(0, P.indexOf(h)); return h.score <= Math.max(...before.map(b => b.score)) * 1.005 && h.day <= Math.max(...before.map(b => b.day)); });
     stalled = false;
   }
   const tried = f => L3.some(h => h.flag === f);   // each fix is offered once per stall before moving to the next

@@ -487,11 +487,16 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.sessions = [...flat, mk(12,125,[10,10,10], { intro:true })]; r.firstBack = T();
     state.sessions = [...flat, mk(12,125,[10,10,10], { light:true }), mk(9,140,[9,7,7]), mk(6,140,[9,7,7])]; r.twoBack = T();
     state.sessions.push(mk(3,140,[9,7,7])); r.threeBack = T();
+    // after a 10% reset and flat workouts, a deload: the first workout back isn't told to swap the exercise
+    const rs = (daysAgo, w, reps) => { const x = mk(daysAgo, w, reps); x.items[0].target = { w, reps, kind:'down', flag:'reset' }; return x; };
+    const rec = [mk(60,140,[10,9,8]), mk(53,140,[9,8,7]), mk(46,140,[9,8,7]), mk(39,140,[9,8,7]), rs(32,125,[11,10,9]), mk(25,125,[11,10,9]), mk(18,125,[11,10,9]), mk(14,125,[11,10,9])];
+    state.sessions = rec; r.recNoDeload = T();
+    state.sessions = [...rec.slice(0, -1), mk(11,115,[10,10,10], { light:true }), mk(4,125,[11,10,9])]; r.recBack = T();
     // the block review's "stuck" read restarts the same way
     state.block = { id:'BS', n:1, start:now - 45*D, weeks:8, intro:false, scheme:0 }; state.days = [{ id:'dL', name:'Legs', items:[{ ex:id, sets:3, lo:8, hi:12 }] }];
     state.sessions = [...flat, mk(12,125,[10,10,10], { easy:true }), mk(9,140,[9,7,7])]; expoCache.key = ''; const rb = analyzeBlock(state.block).ex.find(x => x.id === id); r.stuckAfter = rb ? rb.stuck : null;
     state = JSON.parse(old); expoCache.key = ''; render(); return r; });
-  ok(dlStall.noDeload === 'reset' && dlStall.firstBack !== 'reset' && dlStall.twoBack !== 'reset' && dlStall.threeBack === 'reset' && dlStall.stuckAfter === false,
+  ok(dlStall.noDeload === 'reset' && ['same','up'].includes(dlStall.firstBack) && ['same','up'].includes(dlStall.twoBack) && dlStall.recNoDeload === 'swap' && ['same','up'].includes(dlStall.recBack) && dlStall.threeBack === 'reset' && dlStall.stuckAfter === false,
     'a deload restarts the stall count: no 10% cut on the first workouts back, but 3 flat workouts after it still call a stall', JSON.stringify(dlStall));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
