@@ -3642,7 +3642,7 @@ async function askClaude({ system, content, schema, effort = "medium", timeout =
     res = stream ? await client.beta.messages.stream(req).finalMessage() : await client.beta.messages.create(req);
   }catch(e){ throw aiErr(e, A); }
   if (res.stop_reason === "refusal") throw { kind:"refused" };
-  if (res.stop_reason === "max_tokens") throw { kind:"bad" };
+  if (res.stop_reason === "max_tokens") throw { kind:"long" };
   const block = (res.content || []).find(b => b.type === "text");
   if (!block) throw { kind:"bad" };
   try{ return JSON.parse(block.text); }catch(e){ throw { kind:"bad" }; }
@@ -3656,7 +3656,9 @@ function aiErr(e, A){
   if (e instanceof A.APIConnectionTimeoutError) return { kind:"timeout" };
   if (e instanceof A.APIConnectionError) return { kind:"offline" };
   if (e instanceof A.APIError) return { kind:e.status >= 500 ? "busy" : "api", detail };
-  return { kind:"api", detail:String((e && e.message) || "") };
+  const msg = String((e && e.message) || "");
+  if (e instanceof TypeError || /load failed|network|failed to fetch|aborted/i.test(msg)) return { kind:"dropped" };
+  return { kind:"api", detail:msg };
 }
 function aiErrText(e){
   const k = e && e.kind, d = e && e.detail ? ` (${e.detail})` : "";
@@ -3669,6 +3671,8 @@ function aiErrText(e){
     : k === "badreq" ? `Claude couldn't take that request.${d}`
     : k === "busy" ? "Claude is busy right now. Try again in a minute."
     : k === "refused" ? "Claude declined to answer that one. Try wording it differently."
+    : k === "dropped" ? "The connection to Claude dropped. This happens if the phone locks or the app goes to the background. Try again with the app open."
+    : k === "long" ? "Claude ran out of room before it finished writing. Try again."
     : k === "bad" ? "The answer came back in an unexpected shape. Try again."
     : `Something went wrong talking to Claude.${d}`;
 }
@@ -3870,10 +3874,19 @@ function cleanAiItems(list){
 }
 // Minutes for a workout: 5 min general warm-up; per exercise 1 min to set up, plus about 3 min of ramp-up sets before a
 // big lift; each set about 50 s (big lifts), 45 s (compounds) or 40 s (isolation) of work, with its rest between sets.
-// A superset alternates the two exercises with ~20 s to switch and one rest per round, about 75% of the longer rest,
-// because each muscle already rests while the other one works.
+// A superset alternates the two exercises with ~20 s to switch and one rest per round (ssRoundRest), so each muscle
+// still gets its own rest counting the other exercise's set.
 const workSec = x => (x.t === "time" ? 45 : ({ heavy:50, comp:45, iso:40 }[klass(x)] || 45)) * (isUni(x) ? 1.8 : 1);   // one side at a time: both sides per set
 const rampSec = x => klass(x) === "heavy" ? 180 : 0;
+// Superset round rest. What matters is how long each muscle rests between its own sets: past about 60–90 s adds little
+// for growth (Singer 2024 meta-analysis), and heavy lifts keep their longer rest. In a superset a muscle also rests while
+// you switch and do the other exercise, so the round rest only tops that up to each exercise's own rest. Rest between
+// the two exercises is just the switch: short or no rest between paired sets keeps performance (Maia 2014; Robbins 2010).
+const SS_SWITCH = 20;
+function ssRoundRest(a, b){   // a, b: { x, rest }
+  const ra = a.rest || restFor(a.x), rb = b.rest || restFor(b.x);
+  return Math.max(30, Math.round(Math.max(ra - SS_SWITCH - workSec(b.x), rb - SS_SWITCH - workSec(a.x)) / 5) * 5);
+}
 // How your real workouts compare with the estimate: the middle of your last 8 (ignoring ones left running or cut
 // short), kept between 0.75× and 1.35×. Needs 3 workouts before it changes anything.
 function timeFactor(){
@@ -3889,7 +3902,7 @@ function estTime(list, raw){   // list: [{ x:exercise, sets, rest, ss }]
     sec += 60 + rampSec(a.x);
     if (b){
       const rb = b.rest || restFor(b.x), n = Math.max(a.sets, b.sets), m = Math.min(a.sets, b.sets), big = a.sets >= b.sets ? a : b;
-      sec += 60 + rampSec(b.x) + m * (workSec(a.x) + workSec(b.x) + 20) + (n - m) * workSec(big.x) + (n - 1) * Math.max(ra, rb) * .75;
+      sec += 60 + rampSec(b.x) + m * (workSec(a.x) + workSec(b.x) + 20) + (n - m) * workSec(big.x) + (m - 1) * ssRoundRest(a, b) + (n - m) * (big === a ? ra : rb);
       i++;
     } else sec += a.sets * workSec(a.x) + (a.sets - 1) * ra;
   }
@@ -4051,7 +4064,7 @@ function readyText(A){
     G.length ? `Ran out of gas this block: ${G.filter(gasOut).length} of ${plural(G.length, "workout")} answered (${G.filter(x => x.gas === "early").length} early on).` : "",
     pat ? `All time: ${pat}` : ""].filter(Boolean).join(" ");
 }
-const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch and one rest per round of about 75% of the longer rest.`;
+const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch, then one rest per round: just enough that each muscle gets its own rest_seconds counting the other exercise's set (at least 30 s). Example: a press with 150 s rest and a curl with 75 s rest get about 90 s per round.`;
 function bodyText(){
   const g = state.goals, out = [], lw = latest("w"), wt = weightTrend(), wa = latest("waist");
   const prof = [g.age ? `${g.age} years old` : "", g.sex === "m" ? "male" : g.sex === "f" ? "female" : "", g.height ? `${g.height} tall` : ""].filter(Boolean).join(", ");
@@ -4108,17 +4121,18 @@ function blockContent(){
 - Every day must fit ${g.minutes} minutes by the timing rule. Add up each day before you answer.
 - Balance the week: every major muscle gets enough sets for their goals${g.split === "bro" ? "" : ", spread over at least 2 days when it gets 8 or more"}, and nothing is trained hard on back-to-back days if you can avoid it.
 - Supersets: set superset_with_next on the first exercise of a pair; the next exercise in the list is its partner. Only pair exercises that don't overlap by the rule above.
-- rest_seconds: rest between sets (for a superset, the rest after each round).
+- rest_seconds: rest each exercise's muscles need between their own sets. In a superset give each exercise its normal rest; the app works out the shorter rest per round, since each muscle also rests during the other exercise.
 - Order each day: priority muscles first, then heavy compounds, other compounds and isolation, with core and calves last.
 - "when": the weekday(s) for this workout from their usual week, e.g. "Mon" or "Mon or Tue". Put workouts on their lift days, keep hard leg work off the day before a sport day, and spread days that train the same muscles apart.
 - "roadmap": the next 2–3 blocks including this one (block ${b.n + 1} first), each with its weeks and a short focus, aimed at their date or longer-term goal if they have one, otherwise at their main goal.
 - "focus": a few words on the day's emphasis. "note": one short sentence on why that exercise is there and, for a stalled lift, what changed. "summary": 3–4 sentences on what changes from this block and why.`].filter(Boolean).join("\n\n");
 }
 const planJSON = plan => JSON.stringify({ summary:plan.summary, roadmap:plan.roadmap || [], days:plan.days.map(d => ({ name:d.name, when:d.when || "", focus:d.focus || "", exercises:d.items.map(it => ({ exercise:exById(it.ex).n, sets:it.sets, rep_low:it.lo, rep_high:it.hi, rest_seconds:it.rest, superset_with_next:!!it.ss, note:it.note || "" })) })) });
+const clip = (t, n) => t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…";
 function toPlan(res){
   const days = (Array.isArray(res.days) ? res.days : []).slice(0, 7).map((d, i) => { const c = cleanAiItems(d && d.exercises), name = String((d && d.name) || "").trim().slice(0, 24); return { name:name || `Day ${i + 1}`, when:String((d && d.when) || "").trim().slice(0, 30), focus:String((d && d.focus) || "").trim().slice(0, 80), items:c.items, missing:c.missing }; }).filter(d => d.items.length);
   if (!days.length) throw { kind:"bad" };
-  const roadmap = (Array.isArray(res.roadmap) ? res.roadmap : []).slice(0, 4).map(x => ({ block:clampI(x.block, 1, 999, 1), weeks:clampI(x.weeks, 1, 16, 6), focus:String(x.focus || "").trim().slice(0, 160) })).filter(x => x.focus);
+  const roadmap = (Array.isArray(res.roadmap) ? res.roadmap : []).slice(0, 4).map(x => ({ block:clampI(x.block, 1, 999, 1), weeks:clampI(x.weeks, 1, 16, 6), focus:clip(String(x.focus || "").trim(), 400) })).filter(x => x.focus);
   return { summary:String(res.summary || "").trim(), days, roadmap };
 }
 // The app's own check of a plan: time, balance, frequency, superset overlap, library names. Hard problems go back to Claude.
@@ -4144,7 +4158,7 @@ function checkPlan(plan){
     const M = P.plan[m]; if (!M || M.target == null) return;
     const { sets, days } = aiSets(plan, m), lo = M.prio ? M.target - 1 : Math.max(MAJOR.has(m) ? 6 : 2, M.target - 4), hi = M.target + 5;
     if (sets < lo) hard.push(`${m}: ${sets} hard sets a week. Aim for about ${M.target}, at least ${lo}${M.prio ? ", since it's a priority" : ""}.`);
-    else if (sets > hi) hard.push(`${m}: ${sets} hard sets a week is more than it likely pays off, with diminishing returns. Aim for about ${M.target}, no more than ${hi}.`);
+    else if (sets > hi) (sets > hi + 3 ? hard : soft).push(`${m}: ${sets} hard sets a week is more than it likely pays off, with diminishing returns. Aim for about ${M.target}, no more than ${hi}.`);
     if (g.split !== "bro" && review.days >= 2 && sets >= 8 && days < 2) hard.push(`${m}: all ${sets} sets are on one day. Spread them over at least 2 days.`);
   });
   const angles = m => plan.days.flatMap(d => d.items.map(it => exById(it.ex)).filter(x => x.m === m).map(angleOf));
@@ -4155,9 +4169,10 @@ function checkPlan(plan){
   return { hard, soft };
 }
 async function blockCall(content){
-  const go = effort => askClaude({ system:aiSystem(), content:[{ type:"text", text:content }], schema:BLOCK_SCHEMA, effort, timeout:900000, maxTokens:64000, stream:true });
-  try{ return toPlan(await go("max")); }
-  catch(e){ if (e && e.kind === "badreq" && /effort|max/i.test(e.detail || "")) return toPlan(await go("high")); throw e; }
+  const go = effort => askClaude({ system:aiSystem(), content:[{ type:"text", text:content }], schema:BLOCK_SCHEMA, effort, timeout:900000, maxTokens:128000, stream:true });
+  // high, not max: max ran past 30 minutes and could use up its output room thinking
+  try{ return toPlan(await go("high")); }
+  catch(e){ if (e && e.kind === "long") return toPlan(await go("medium")); throw e; }
 }
 const fixText = (base, plan, chk, extra, crit) => `${base}\n\nYour plan so far:\n${planJSON(plan)}\n\n${extra || ""}${crit && crit.length ? `A second, independent coach reviewed it. Fix every major point; apply the minor ones where they genuinely help:\n${crit.map(i => `- [${i.severity}] ${i.problem} Fix: ${i.fix}`).join("\n")}\n` : ""}${chk.hard.length ? `The app checked it and found these problems. Fix every one:\n${chk.hard.map(t => `- ${t}`).join("\n")}\n` : ""}${chk.soft.length ? `Also look again at these. Change them, or keep them only with a clear reason in the note:\n${chk.soft.map(t => `- ${t}`).join("\n")}\n` : ""}Return the full corrected plan. Keep everything that already works.`;
 // plan, check, and send it back to fix what's off (up to 2 rounds), keeping the best version
@@ -4203,29 +4218,33 @@ async function aiBlockGo(){
       if (!live()) return;
     }
     const angles = pref.depth === "deep" ? ANGLES : [null];
-    stage(angles.length > 1 ? "Claude is writing 3 different plans at its highest effort" : "Claude is thinking through your block at its highest effort");
+    stage(angles.length > 1 ? "Claude is writing 3 different plans" : "Claude is thinking through your block");
     const got = await Promise.allSettled(angles.map(a => blockCall(a ? `${base}\n\nApproach for this draft: ${a}.` : base)));
     if (!live()) return;
     const plans = got.map((g, k) => g.status === "fulfilled" ? Object.assign(g.value, { angle:angles[k] ? angles[k].split(":")[0] : "", chk:checkPlan(g.value) }) : null).filter(Boolean);
     if (!plans.length) throw got[0].reason;
     stage(plans.length > 1 ? "A second Claude, acting as a skeptical coach, is comparing the plans and picking the best" : "A second Claude, acting as a skeptical coach, is reviewing the plan");
     let crit = null;
-    try{ crit = await askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"max", timeout:900000, maxTokens:32000, stream:true }); }catch(e){ ai.criticErr = aiFail(e); }
+    const critic = () => askClaude({ system:aiSystem(), content:[{ type:"text", text:criticContent(base, plans) }], schema:CRITIC_SCHEMA, effort:"high", timeout:900000, maxTokens:64000, stream:true });
+    try{ crit = await critic(); }catch(e){ if (e && (e.kind === "dropped" || e.kind === "busy") && live()){ try{ crit = await critic(); }catch(e2){ ai.criticErr = aiFail(e2); } } else ai.criticErr = aiFail(e); }
     if (!live()) return;
     let plan = crit && plans[crit.pick] ? plans[crit.pick] : [...plans].sort((a, b) => a.chk.hard.length - b.chk.hard.length)[0], chk = plan.chk;
     const issues = crit ? (crit.issues || []).slice(0, 12) : [];
     ai.critic = crit ? { verdict:String(crit.verdict || ""), issues, n:plans.length, angle:plan.angle } : null;
     if (chk.hard.length || chk.soft.length || issues.length){
       stage(`Claude is revising: ${plural(chk.hard.length + chk.soft.length + issues.length, "point")} from the checks and the second coach`);
-      const p2 = await blockCall(fixText(base, plan, chk, "", issues)), c2 = checkPlan(p2);
-      if (!live()) return;
-      if (c2.hard.length <= chk.hard.length){ plan = p2; chk = c2; }
-      if (chk.hard.length){
-        stage(`The app's check still found ${plural(chk.hard.length, "thing")}. Claude is fixing ${chk.hard.length > 1 ? "them" : "it"}`);
-        const p3 = await blockCall(fixText(base, plan, { hard:chk.hard, soft:[] })), c3 = checkPlan(p3);
+      // a failed revision keeps the plan already written instead of throwing it away
+      try{
+        const p2 = await blockCall(fixText(base, plan, chk, "", issues)), c2 = checkPlan(p2);
         if (!live()) return;
-        if (c3.hard.length <= chk.hard.length){ plan = p3; chk = c3; }
-      }
+        if (c2.hard.length <= chk.hard.length){ plan = p2; chk = c2; ai.revised = true; }
+        if (chk.hard.length){
+          stage(`The app's check still found ${plural(chk.hard.length, "thing")}. Claude is fixing ${chk.hard.length > 1 ? "them" : "it"}`);
+          const p3 = await blockCall(fixText(base, plan, { hard:chk.hard, soft:[] })), c3 = checkPlan(p3);
+          if (!live()) return;
+          if (c3.hard.length <= chk.hard.length){ plan = p3; chk = c3; }
+        }
+      }catch(e){ if (!live()) return; ai.reviseErr = aiFail(e); }
     }
     ai.plan = plan; ai.checks = chk; ai.base = base; ai.use = true;
   }catch(e){ if (live()) ai.err = aiFail(e); }
@@ -4244,10 +4263,10 @@ async function aiBlockRevise(){
   if (review === r && r.ai === ai){ ai.busy = false; render(); }
 }
 // weekly sets and days for a muscle in Claude's plan, for the review table
-function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); sets += n + d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); if (n) days++; }); return { sets, days }; }
+function aiSets(plan, m){ let sets = 0, days = 0; plan.days.forEach(d => { const n = d.items.filter(it => exById(it.ex).m === m).reduce((t, it) => t + it.sets, 0); const help = d.items.reduce((t, it) => { const x = exById(it.ex); return x.m === m ? t : t + it.sets * (creditOf(x)[m] || 0); }, 0); sets += n + help; if (n || help >= 2) days++; }); return { sets, days }; }
 function aiBlockPanel(){
   const ai = review.ai;
-  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans at its highest effort, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
+  if (!aiKey) return state.aiHide ? "" : `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Want Claude to plan it?</b><span class="hint">With your own Claude API key, Claude reads your results, past blocks and answers above, plans it carefully, and the app checks the plan and has Claude fix anything off. The app's plan below works without it.</span>
     <div class="btnrow"><button class="small" data-act="aiSetup" id="aiSetupB">Set it up</button></div></div>`;
   if (!ai) return `<div class="panel" id="aiBlock" style="gap:8px"><b>🤖 Plan it with Claude</b><span class="hint">Claude reads everything: your answers above, how every lift did this block and before, stalls and why, superset fatigue and your check-ins, plus the research the app follows. Then the app checks each day's time, each muscle's sets and days, and every superset pair, and sends it back to fix anything off. It takes a few minutes and uses more API credit than a quick question. The app's plan stays too, so you can compare.</span>
     <div class="gfield"><span class="gl">How deep</span><div class="chips"><button class="chip" data-act="aiDepth" data-v="standard" id="aiDepth-standard" aria-pressed="${state.aiPlan.depth !== "deep"}">One plan, reviewed</button><button class="chip" data-act="aiDepth" data-v="deep" id="aiDepth-deep" aria-pressed="${state.aiPlan.depth === "deep"}">3 plans, best one picked</button></div>
@@ -4263,8 +4282,9 @@ function aiBlockPanel(){
     ${c.hard.length ? `<div class="err"><b>Still off after Claude's fixes:</b>${c.hard.map(t => `<div>• ${esc(t)}</div>`).join("")}</div>`
       : `<p class="ok" style="margin:0">✓ The app checked it: every day fits ${g.minutes} minutes, every muscle gets the right sets${g.split === "bro" ? "" : " on enough days"}, and no superset pairs muscles that overlap.</p>`}
     ${c.soft.length ? `<p class="hint">Worth a look: ${c.soft.map(esc).join(" ")} Claude's note on it says why.</p>` : ""}
-    ${ai.critic ? `<details><summary style="cursor:pointer;font-weight:700">🧐 Second coach's review${ai.critic.n > 1 ? ` (picked the ${esc(ai.critic.angle.toLowerCase())} plan of ${ai.critic.n})` : ""}</summary><p class="hint" style="margin-top:6px">${esc(ai.critic.verdict)}</p>${ai.critic.issues.length ? `<p class="hint" style="font-size:0.765rem">It raised ${plural(ai.critic.issues.length, "point")}, and Claude revised the plan for them:</p>${ai.critic.issues.map(i => `<p class="why">${i.severity === "major" ? "❗" : "•"} ${esc(i.problem)} <i>${esc(i.fix)}</i></p>`).join("")}` : ""}</details>` : ai.criticErr ? `<p class="hint">The second coach couldn't review it this time (${esc(ai.criticErr)}). The app's checks still ran.</p>` : ""}
+    ${ai.critic ? `<details><summary style="cursor:pointer;font-weight:700">🧐 Second coach's review${ai.critic.n > 1 ? ` (picked the ${esc(ai.critic.angle.toLowerCase())} plan of ${ai.critic.n})` : ""}</summary><p class="hint" style="margin-top:6px">${esc(ai.critic.verdict)}</p>${ai.critic.issues.length ? `<p class="hint" style="font-size:0.765rem">It raised ${plural(ai.critic.issues.length, "point")}. ${ai.revised ? "Claude already revised the plan above for them, so the numbers there are the updated ones. Here's what it flagged on the first draft:" : ai.reviseErr ? "Claude's revision didn't finish, so the plan above is the first draft and these are still open:" : "Claude's revision broke more of the app's checks, so the app kept the first draft and these are still open:"}</p>${ai.critic.issues.map(i => `<p class="why">${i.severity === "major" ? "❗" : "•"} ${esc(i.problem)} <i>${esc(i.fix)}</i></p>`).join("")}` : ""}</details>` : ai.criticErr ? `<p class="hint">The second coach couldn't review it this time (${esc(ai.criticErr)}). The app's checks still ran.</p>` : ""}
     ${ai.research ? `<details><summary style="cursor:pointer;font-weight:700">🔬 Research Claude found</summary><p class="hint" style="margin-top:6px;white-space:pre-wrap">${esc(ai.research)}</p></details>` : ai.researchErr ? `<p class="hint">Couldn't search for research (${esc(ai.researchErr)}), so Claude planned from what it knows.</p>` : ""}
+    ${ai.reviseErr ? `<p class="hint">The revision step didn't finish (${esc(ai.reviseErr)}), so this is Claude's plan before revising. The app's checks below still apply.</p>` : ""}
     ${ai.plan.roadmap && ai.plan.roadmap.length ? `<div><b>🗺️ Roadmap</b>${ai.plan.roadmap.map(x => `<p class="why">Block ${x.block} · ${x.weeks} wk: ${esc(x.focus)}</p>`).join("")}</div>` : ""}
     <div class="gfield"><span class="gl">Which plan to start</span><div class="chips"><button class="chip" data-act="aiUse" data-v="1" id="aiUse-1" aria-pressed="${ai.use}">Claude's plan</button><button class="chip" data-act="aiUse" data-v="0" id="aiUse-0" aria-pressed="${!ai.use}">The app's plan</button></div></div>
     <div class="gfield"><label class="gl" for="aiAskIn">Want something changed?</label><textarea id="aiAskIn" rows="2" maxlength="400" placeholder="e.g. swap hack squat for leg press, more arm work on day 3">${esc(ai.ask || "")}</textarea>
@@ -4771,7 +4791,8 @@ document.addEventListener("click", e => {
           const its = state.active.items, next = its.find((q, i) => i > x && q.sets.some(z => !z.done)) || its.find(q => q.sets.some(z => !z.done));
           const tr = transitionRest(unit.map(q => ({ x:exById(q.ex), rest:q.rest })), { x:exById(next.ex), rest:next.rest });
           startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
-        } else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, prevIt ? `Next round: ${exById(prevIt.ex).n}` : `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
+        } else if (prevIt && prevIt.sets.some(z => !z.done)) startTimer(s.tag === "W" ? Math.min(60, it.rest) : ssRoundRest({ x:exById(prevIt.ex), rest:prevIt.rest }, { x:ex, rest:it.rest }), `Next round: ${exById(prevIt.ex).n}`);
+        else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
       else state.timer = null;
       // a card above may shrink to one line on this tap: keep the tapped row where your thumb is, then show the next set
       { const y0 = b.getBoundingClientRect().top; save(); render(); const nb = document.getElementById(b.id); if (nb){ const d = nb.getBoundingClientRect().top - y0; if (Math.abs(d) > 1) window.scrollBy(0, d); } }
