@@ -1261,13 +1261,14 @@ function analyzeBlock(b){
     work.forEach(x => { if (x.rir != null) rirs.push(x.rir); });
     const r = ex[it.ex] || (ex[it.ex] = { id:it.ex, m:e.m, t:e.t, list:[], sets:0 });
     const h = exposures(it.ex).find(x => x.at === s.end);
-    r.list.push({ at:s.end, score:perfScore(work, e), best:bestSet(work, e), improved:h ? h.improved : true, bad:h ? h.bad && !h.improved : false }); r.sets += work.length;
+    r.list.push({ at:s.end, score:perfScore(work, e), best:bestSet(work, e), improved:h ? h.improved : true, bad:h ? h.bad && !h.improved : false, light:h ? h.light : false }); r.sets += work.length;
   }));
   const list = Object.values(ex).map(r => {
     const L = r.list, n = L.length, k = Math.max(1, Math.min(2, Math.floor(n/2)));
     const first = avg(L.slice(0,k).map(x => x.score)), last = avg(L.slice(-k).map(x => x.score));
     const ch = n >= 2 && first > 0 ? (last - first) / first : null;
-    const Lg = L.filter(x => !x.bad), stuck = Lg.length >= 4 && !Lg.slice(-3).some(x => x.improved);
+    const dl = Math.max(0, ...L.filter(x => x.light).map(x => x.at)), Lg = L.filter(x => !x.bad), La = Lg.filter(x => x.at > dl);   // a deload restarts the count
+    const stuck = Lg.length >= 4 && La.length >= 3 && !La.slice(-3).some(x => x.improved);
     return { ...r, n, ch, stuck, trend:trendOf(ch), from:L[0].best, to:L[n-1].best };
   });
   const TW = tripWeeks(), weeks = Math.max(1, new Set(S.map(s => weekKey(s.end, TW))).size), mus = {};
@@ -1353,12 +1354,15 @@ function targetForBase(tpl, ctx){
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;
   const ago = ref === latest ? "last time" : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
   // Workouts you marked rough or off before starting, or ran out of gas in, don't count toward a stall or a slide, unless you made progress anyway.
-  const G = H.filter(h => !h.bad || h.improved), L3 = G.slice(-3), sc = L3.map(h => h.score), dy = L3.map(h => h.day);
+  // A deload (lighter week, easier mid-block week, learning week) clears fatigue, so it restarts the stall and slide count:
+  // only workouts after the last one are read, and it takes 3 of them to call a stall again.
+  const dlAt = Math.max(0, ...H.filter(h => h.light).map(h => h.at));
+  const G = H.filter(h => !h.bad || h.improved), Ga = G.filter(h => h.at > dlAt), L3 = Ga.slice(-3), sc = L3.map(h => h.score), dy = L3.map(h => h.day);
   // slipping: best set AND total work both down two sessions in a row; stalled: no progress of any kind in 3 sessions
   const slipping = sc.length === 3 && sc[2] < sc[1] * .99 && sc[1] < sc[0] * .99 && (ex.t === "time" || (dy[2] < dy[1] && dy[1] < dy[0]));
   // After a 10% reset, judge progress against the workouts since the reset, not the old best you're climbing back to.
   const lastImp = H.map(h => h.improved).lastIndexOf(true), rsAt = H.map(h => h.flag === "reset").lastIndexOf(true), recovering = rsAt >= 0 && lastImp <= rsAt;
-  let stalled = G.length >= 4 && !L3.some(h => h.improved), restalled = false;
+  let stalled = G.length >= 4 && Ga.length >= 3 && !L3.some(h => h.improved), restalled = false;
   if (recovering){
     const P = H.slice(rsAt).filter(h => !h.bad || h.improved);
     restalled = P.length >= 4 && P.slice(-3).every(h => { const before = P.slice(0, P.indexOf(h)); return h.score <= Math.max(...before.map(b => b.score)) * 1.005 && h.day <= Math.max(...before.map(b => b.day)); });

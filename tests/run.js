@@ -479,6 +479,20 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return r; });
   ok(dlT.intro && dlT.introNext === '140 x 10,8,8' && dlT.newLight === false && dlT.light && dlT.lightNext === '140 x 10,8,8' && dlT.back && dlT.backIntro && dlT.clean === 'false,true,false' && dlT.once && dlT.ext && dlT.gap === false && /^1[23]\d x/.test(dlT.gapNext) && dlT.easyWk && dlT.easy && dlT.easyNext === '140 x 11,9,8' && !dlT.cleanFix,
     'easier weeks: learning and lighter weeks are saved as such, the next target reads the workout before them, new exercises keep their learning week, older saves are backfilled', JSON.stringify(dlT));
+  const dlStall = await p.evaluate(() => { const old = JSON.stringify(state), id = lib().find(e => e.n === 'Hack Squat').id, D = 864e5, now = Date.now(), r = {};
+    const mk = (daysAgo, w, reps, x) => ({ id:'f'+daysAgo, dayId:'dL', dayName:'Legs', start:now-daysAgo*D-3e6, end:now-daysAgo*D, ...(x || {}), items:[{ ex:id, sets:reps.map(q => ({ w:String(w), r:String(q), done:true })) }] });
+    const T = () => { expoCache.key = ''; const t = targetFor({ ex:id, sets:3, lo:8, hi:12 }, { dayId:'dL', week:3, weeks:6, intro:false, rir:[1,2] }); return t.flag || t.kind; };
+    state.trips = []; state.base = {}; const flat = [mk(40,140,[10,8,8]), mk(33,140,[9,7,7]), mk(26,140,[9,7,7]), mk(19,140,[9,7,7])];
+    state.sessions = flat; r.noDeload = T();
+    state.sessions = [...flat, mk(12,125,[10,10,10], { intro:true })]; r.firstBack = T();
+    state.sessions = [...flat, mk(12,125,[10,10,10], { light:true }), mk(9,140,[9,7,7]), mk(6,140,[9,7,7])]; r.twoBack = T();
+    state.sessions.push(mk(3,140,[9,7,7])); r.threeBack = T();
+    // the block review's "stuck" read restarts the same way
+    state.block = { id:'BS', n:1, start:now - 45*D, weeks:8, intro:false, scheme:0 }; state.days = [{ id:'dL', name:'Legs', items:[{ ex:id, sets:3, lo:8, hi:12 }] }];
+    state.sessions = [...flat, mk(12,125,[10,10,10], { easy:true }), mk(9,140,[9,7,7])]; expoCache.key = ''; const rb = analyzeBlock(state.block).ex.find(x => x.id === id); r.stuckAfter = rb ? rb.stuck : null;
+    state = JSON.parse(old); expoCache.key = ''; render(); return r; });
+  ok(dlStall.noDeload === 'reset' && dlStall.firstBack !== 'reset' && dlStall.twoBack !== 'reset' && dlStall.threeBack === 'reset' && dlStall.stuckAfter === false,
+    'a deload restarts the stall count: no 10% cut on the first workouts back, but 3 flat workouts after it still call a stall', JSON.stringify(dlStall));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
     const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;
