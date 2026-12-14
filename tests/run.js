@@ -440,6 +440,28 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(fastT.opt.join() === '4,0' && fastT.label && JSON.stringify(fastT.skip) === '[[true,false],[false,false]]' && fastT.bad && !fastT.badR && fastT.labelGone && fastT.removed
     && fastT.labelOn4 && !fastT.added && !fastT.fed && /bc/.test(fastT.fedCalls) && /xo/.test(fastT.fedCalls) && fastT.fastCalls === '' && fastT.clean === 'false/false,true/true',
     'fasted: the 4th planned set is optional (by planned count, so Remove or Add set can\'t move it), skipping it is excused, no extra sets are tried; fed days unchanged; junk cleaned', JSON.stringify(fastT));
+  const dlT = await p.evaluate(() => { const old = JSON.stringify(state), id = lib().find(e => e.n === 'Hack Squat').id, D = 864e5, now = Date.now(), r = {};
+    const mk = (daysAgo, w, reps) => ({ id:'q'+daysAgo, dayId:'dL', dayName:'Legs', start:now-daysAgo*D-3e6, end:now-daysAgo*D, items:[{ ex:id, sets:reps.map(x => ({ w:String(w), r:String(x), done:true })) }] });
+    const next = () => { expoCache.key = ''; const t = targetFor({ ex:id, sets:3, lo:8, hi:12 }, { dayId:'dL', week:2, weeks:6, intro:false, rir:[2,3] }); return t.w + ' x ' + t.reps.join(','); };
+    const doIt = () => { startSession(state.days[0]); const w = state.active.items[0].target.w; state.active.items[0].sets.forEach(q => { q.w = String(w); q.r = '10'; q.done = true; }); finishSession(); summary = null; return state.sessions.at(-1); };
+    const hist = () => [mk(21,140,[10,8,8]), mk(14,140,[10,8,7]), mk(7,140,[9,7,7])];
+    state.trips = []; state.base = {}; state.blocks = []; state.days = [{ id:'dL', name:'Legs', items:[{ ex:id, sets:3, lo:8, hi:12, rest:120 }] }];
+    // learning week of a new block: saved as intro, and next week reads the workout before it
+    state.light = null; state.sessions = hist(); state.block = { id:'B2', n:2, start:now - 2*D, weeks:6, intro:true, scheme:0 };
+    r.intro = !!doIt().intro; r.introNext = next();
+    // a brand-new exercise's learning-week numbers still count
+    const nid = lib().find(e => e.n === 'Leg Extension').id; state.days[0].items = [{ ex:nid, sets:3, lo:10, hi:15, rest:90 }]; doIt(); expoCache.key = ''; r.newLight = exposures(nid).at(-1).light;
+    state.days[0].items = [{ ex:id, sets:3, lo:8, hi:12, rest:120 }];
+    // lighter week, in an ordinary block week
+    state.sessions = hist(); state.block = { id:'B3', n:3, start:now - 30*D, weeks:6, intro:false, scheme:0 }; state.light = { start:now - 1000, until:now + 7*D };
+    r.light = !!doIt().light; state.light = null; r.lightNext = next();
+    // backfill: workouts saved without the mark get it back on load
+    const sv = state.sessions.at(-1); delete sv.light; state.light = { start:now - 1000, until:now + 7*D }; migrate(); r.back = !!sv.light;
+    state.light = null; state.sessions = hist(); state.block = { id:'B4', n:4, start:now - 2*D, weeks:6, intro:true, scheme:0 }; state.sessions.push(mk(0.5,125,[10,10,10])); migrate(); r.backIntro = !!state.sessions.at(-1).intro && !state.sessions[2].intro;
+    const c = { sessions:[{ id:'z', light:'yes', easy:true, intro:1, items:[] }] }; cleanState(c); r.clean = ['light','easy','intro'].map(k => k in c.sessions[0]).join();
+    state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return r; });
+  ok(dlT.intro && dlT.introNext === '140 x 10,8,8' && dlT.newLight === false && dlT.light && dlT.lightNext === '140 x 10,8,8' && dlT.back && dlT.backIntro && dlT.clean === 'false,true,false',
+    'easier weeks: learning and lighter weeks are saved as such, the next target reads the workout before them, new exercises keep their learning week, older saves are backfilled', JSON.stringify(dlT));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
     const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;

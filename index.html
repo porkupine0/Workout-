@@ -773,6 +773,20 @@ function migrate(){
     state.block = { id:uid(), n:1, start:startOfDay(first ? first.start : Date.now()), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:false, scheme:0 };
   }
   if (goalsOpen == null) goalsOpen = !state.goals.set;
+  deloadBackfill();
+}
+// Workouts saved before December 2026 lost their easier-week marks (finishSession didn't keep light, easy or intro), so
+// those weeks fed the next targets. Put the marks back where the block's week count shows them: the current block's
+// learning week, each block's easier mid-block week, and the last lighter week. Only adds marks, never removes one, so it
+// can run on every load.
+function deloadBackfill(){
+  const M = tripWeeks();
+  [...(state.blocks || []), state.block].forEach(b => { if (!b || typeof b !== "object" || !b.start) return;
+    const S = blockSessions(b), wks = [...new Set(S.map(x => weekKey(x.end, M)))].sort((x, y) => x - y), mid = easyWeekOf(b.weeks || 0);
+    S.forEach(x => { const k = wks.indexOf(weekKey(x.end, M)) + 1;
+      if (b === state.block && b.intro && k === 1) x.intro = true;
+      if (mid && k === mid) x.easy = true; }); });
+  const L = state.light; if (L && L.start) state.sessions.forEach(x => { if (!x.away && x.start >= L.start - 60000 && x.start < L.until) x.light = true; });
 }
 
 // Names typed in, restored from a backup or returned by Claude can't carry markup: angle brackets, quotes and
@@ -803,7 +817,7 @@ function cleanState(st){
     if (it.target && typeof it.target === "object"){ if (it.target.ws != null){ if (Array.isArray(it.target.ws) && it.target.ws.length && it.target.ws.every(v => isFinite(+v) && +v >= 0)) it.target.ws = it.target.ws.map(Number); else delete it.target.ws; } if (it.target.w !== "") it.target.w = numOr(it.target.w, ""); if (Array.isArray(it.target.reps)) it.target.reps = it.target.reps.map(r => typeof r === "number" ? r : String(r).replace(/[^\d.:]/g, "")); } };
   // the fuel answer and "ran out of gas" are fixed choices: anything else is dropped, never guessed
   const readyFix = r => { if (r && typeof r === "object" && "fed" in r && !own(READY_PTS.fed, r.fed)) delete r.fed; };
-  (st.sessions || []).forEach(x => { if (!x || typeof x !== "object") return; readyFix(x.ready); if ("gas" in x && !own(GAS, x.gas)) delete x.gas; });
+  (st.sessions || []).forEach(x => { if (!x || typeof x !== "object") return; readyFix(x.ready); if ("gas" in x && !own(GAS, x.gas)) delete x.gas; ["light","easy","intro"].forEach(k => { if (k in x && x[k] !== true) delete x[k]; }); });
   if (st.active && typeof st.active === "object") readyFix(st.active.ready);
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
@@ -1167,7 +1181,7 @@ function effortFor(week, weeks, intro){ if (intro && week === 1) return [3,4]; i
 const LV_PTS = { great:2, normal:0, off:-2, rough:-4, recovery:-6 };
 const lightOn = () => !!(state.light && Date.now() < state.light.until);
 function fatigueCheck(){
-  const now = Date.now(), win = now - 14*dayMs, S = state.sessions.filter(x => x.end > win && !x.light && !x.easy && !x.away);
+  const now = Date.now(), win = now - 14*dayMs, S = state.sessions.filter(x => x.end > win && !x.light && !x.easy && !x.intro && !x.away);
   if (S.length < 3 || lightOn() || (state.light && state.light.start > now - 28*dayMs) || blockInfo().intro || sessionCtx(null).easy) return null;
   const ids = [...new Set(S.flatMap(x => x.items.map(it => it.ex)))].filter(id => { const x = exById(id); return LIFT_MUSCLES.includes(x.m) && x.t !== "time"; });
   let judged = 0; const down = [];
@@ -1229,9 +1243,11 @@ function exposuresRaw(exId){
     let improved = !prior.length || score > bestScore * 1.005 || (ex.t !== "time" && day > bestDay);
     if (!improved){ const seen = []; improved = core.some(q => { const hit = setPRs(ex, q, prior.concat(seen)).length > 0; seen.push(q); return hit; }); }
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
+    // a learning-week workout is a deload for a lift you'd already done, but the only numbers there are for a new one
+    const introOld = !!s.intro && prior.length > 0;
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
-      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || it.optSkip || s.light || s.easy || s.away || it.pain), light:!!(s.light || s.easy || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
+      back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || it.optSkip || s.light || s.easy || introOld || s.away || it.pain), light:!!(s.light || s.easy || introOld || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
     prior.push(...core); bestScore = Math.max(bestScore, score); bestDay = Math.max(bestDay, day); });
   return out;
 }
@@ -4621,7 +4637,7 @@ function finishSession(){
   // PRs against everything before this workout
   const { prs, prk } = sessionPRs(a.items, undefined, !!a.away);
   const wasDue = blockInfo().due;
-  const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
+  const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), ...(a.light ? { light:true } : {}), ...(a.easy ? { easy:true } : {}), ...(a.wk && a.wk.intro && !a.away ? { intro:true } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
   state.sessions.push(sess); state.active = null; state.timer = null; if (sess.away) tripMark(sess);
   summary = { ...sess, blockDone: !wasDue && blockInfo().due ? state.block.n : 0 };
   saveNow(); askPersist(); render(); window.scrollTo(0,0);

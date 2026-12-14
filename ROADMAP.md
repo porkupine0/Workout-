@@ -209,3 +209,11 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 **Why:** the user asked for a "building" or "cutting" tag, not knowing Goals → "Eating right now" already had one. A research pass (December 2026) found no support for changing rest times or RIR by phase, so the phase still changes only volume caps, extra sets, stall reading, protein and fatigue warnings.
 - The Train tab's block panel shows the phase as a chip (🔻 Cutting / ⚖️ Maintaining / 🔺 Gaining) with a short line on what it does. Tapping it opens Goals at the phase choice. Hidden until goals are set or a phase is picked.
 - Research summary: rest, RIR and the volume caps stay as they are. Rest and volume claims (Singer 2024, Murphy & Koehler 2022, Robinson 2024) came from search summaries only. Roth 2022, King 2022, Henselmans 2022 and Refalo 2023 were opened, some only in part. Low-confidence open question: whether "a flat lift on a cut counts as a win" is too generous, since strength gains largely survive a deficit (Murphy & Koehler 2022, summary only).
+
+## Easier weeks are saved as easier weeks (fixed, December 2026)
+
+**Bug:** `finishSession` built the saved workout without `light`, `easy` or the block week, so lighter weeks, mid-block easy weeks and learning weeks all fed the next targets ("last time" became the deload) and counted in stall reads. Tests had only used hand-built sessions that already carried the flags.
+- A saved workout now keeps `light`, `easy` and `intro` (learning week, never on hotel days). `cleanState` keeps each only when it's `true`.
+- `exposuresRaw` treats a learning-week workout as light only for an exercise with earlier workouts; a brand-new exercise keeps its learning-week numbers as its starting point. The fatigue check skips learning weeks too.
+- `deloadBackfill()` runs in `migrate()` and only adds marks: the current block's learning week, each block's easy mid-block week (from the block's week count), and the last lighter week. Past blocks' learning weeks can't be recovered (blocks didn't record `intro`).
+- **Open question:** after a deload, a lift that was flat for 3 workouts before it still reads as stalled on the first workout back and gets the 10% reset.
