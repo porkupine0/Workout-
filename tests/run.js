@@ -440,6 +440,13 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(fastT.opt.join() === '4,0' && fastT.label && JSON.stringify(fastT.skip) === '[[true,false],[false,false]]' && fastT.bad && !fastT.badR && fastT.labelGone && fastT.removed
     && fastT.labelOn4 && !fastT.added && !fastT.fed && /bc/.test(fastT.fedCalls) && /xo/.test(fastT.fedCalls) && fastT.fastCalls === '' && fastT.clean === 'false/false,true/true',
     'fasted: the 4th planned set is optional (by planned count, so Remove or Add set can\'t move it), skipping it is excused, no extra sets are tried; fed days unchanged; junk cleaned', JSON.stringify(fastT));
+  const gasCache = await p.evaluate(() => { const old = JSON.stringify(state), PD = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, D = 864e5, now = Date.now();
+    const mk = (k, w, reps) => ({ id:'g' + k, dayId:'d1', dayName:'Pull', start:now - (5 - k)*3*D - 3e6, end:now - (5 - k)*3*D, items:[{ ex:PD, sets:reps.map(x => ({ w:String(w), r:String(x), done:true })) }] });
+    state.trips = []; state.sessions = [mk(0,140,[10,9,8]), mk(1,140,[11,10,9]), mk(2,140,[10,9,8]), mk(3,140,[10,9,8]), mk(4,140,[10,9,8])];
+    const tpl = { ex:PD, sets:3, lo:8, hi:12 }, ctx = { dayId:'d1', week:3, weeks:6, intro:false, rir:[1,2] };
+    const before = targetFor(tpl, ctx).flag || null; gasSet(state.sessions[4].id, 'early'); const after = targetFor(tpl, ctx).flag || null;
+    state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return { before, after }; });
+  ok(gasCache.before === 'reset' && gasCache.after !== 'reset', 'a gas answer given after the workout reaches the next target without a reload', JSON.stringify(gasCache));
   const dlT = await p.evaluate(() => { const old = JSON.stringify(state), id = lib().find(e => e.n === 'Hack Squat').id, D = 864e5, now = Date.now(), r = {};
     const mk = (daysAgo, w, reps) => ({ id:'q'+daysAgo, dayId:'dL', dayName:'Legs', start:now-daysAgo*D-3e6, end:now-daysAgo*D, items:[{ ex:id, sets:reps.map(x => ({ w:String(w), r:String(x), done:true })) }] });
     const next = () => { expoCache.key = ''; const t = targetFor({ ex:id, sets:3, lo:8, hi:12 }, { dayId:'dL', week:2, weeks:6, intro:false, rir:[2,3] }); return t.w + ' x ' + t.reps.join(','); };
@@ -456,11 +463,21 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.sessions = hist(); state.block = { id:'B3', n:3, start:now - 30*D, weeks:6, intro:false, scheme:0 }; state.light = { start:now - 1000, until:now + 7*D };
     r.light = !!doIt().light; state.light = null; r.lightNext = next();
     // backfill: workouts saved without the mark get it back on load
-    const sv = state.sessions.at(-1); delete sv.light; state.light = { start:now - 1000, until:now + 7*D }; migrate(); r.back = !!sv.light;
-    state.light = null; state.sessions = hist(); state.block = { id:'B4', n:4, start:now - 2*D, weeks:6, intro:true, scheme:0 }; state.sessions.push(mk(0.5,125,[10,10,10])); migrate(); r.backIntro = !!state.sessions.at(-1).intro && !state.sessions[2].intro;
-    const c = { sessions:[{ id:'z', light:'yes', easy:true, intro:1, items:[] }] }; cleanState(c); r.clean = ['light','easy','intro'].map(k => k in c.sessions[0]).join();
+    const sv = state.sessions.at(-1); delete sv.light; state.light = { start:now - 1000, until:now + 7*D }; delete state.dlFix; migrate(); r.back = !!sv.light && state.dlFix === 1;
+    state.light = null; state.sessions = hist(); state.block = { id:'B4', n:4, start:now - 2*D, weeks:6, intro:true, scheme:0 }; state.sessions.push(mk(0.5,125,[10,10,10])); delete state.dlFix; migrate(); r.backIntro = !!state.sessions.at(-1).intro && !state.sessions[2].intro;
+    // runs once: a later load doesn't add marks again
+    const last = state.sessions.at(-1); delete last.intro; migrate(); r.once = !last.intro;
+    // an extended block ("1 more week") is skipped
+    state.sessions = hist(); state.sessions.push(mk(0.5,125,[10,10,10])); state.block.ext = 1; delete state.dlFix; migrate(); r.ext = !state.sessions.at(-1).intro; delete state.block.ext;
+    // a lift back after 10 weeks: its learning week is the fresh start
+    state.sessions = [mk(80,140,[10,8,8]), mk(70,140,[9,7,7])]; state.block = { id:'B5', n:5, start:now - 2*D, weeks:6, intro:true, scheme:0 }; delete state.dlFix;
+    doIt(); expoCache.key = ''; r.gap = exposures(id).at(-1).light; r.gapNext = next();
+    // mid-block easier week, real flow: 4 earlier weeks in an 8-week block, so this is week 5
+    state.sessions = [mk(28,130,[10,9,8]), mk(21,135,[10,9,8]), mk(14,140,[10,8,8]), mk(7,140,[10,8,7])]; state.block = { id:'B6', n:6, start:now - 30*D, weeks:8, intro:false, scheme:0 };
+    r.easyWk = blockInfo().week === easyWeekOf(8); r.easy = !!doIt().easy; r.easyNext = next();
+    const c = { dlFix:'x', sessions:[{ id:'z', light:'yes', easy:true, intro:1, items:[] }] }; cleanState(c); r.cleanFix = 'dlFix' in c; r.clean = ['light','easy','intro'].map(k => k in c.sessions[0]).join();
     state = JSON.parse(old); expoCache.key = ''; summary = null; render(); return r; });
-  ok(dlT.intro && dlT.introNext === '140 x 10,8,8' && dlT.newLight === false && dlT.light && dlT.lightNext === '140 x 10,8,8' && dlT.back && dlT.backIntro && dlT.clean === 'false,true,false',
+  ok(dlT.intro && dlT.introNext === '140 x 10,8,8' && dlT.newLight === false && dlT.light && dlT.lightNext === '140 x 10,8,8' && dlT.back && dlT.backIntro && dlT.clean === 'false,true,false' && dlT.once && dlT.ext && dlT.gap === false && /^1[23]\d x/.test(dlT.gapNext) && dlT.easyWk && dlT.easy && dlT.easyNext === '140 x 11,9,8' && !dlT.cleanFix,
     'easier weeks: learning and lighter weeks are saved as such, the next target reads the workout before them, new exercises keep their learning week, older saves are backfilled', JSON.stringify(dlT));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();

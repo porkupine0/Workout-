@@ -214,6 +214,6 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 
 **Bug:** `finishSession` built the saved workout without `light`, `easy` or the block week, so lighter weeks, mid-block easy weeks and learning weeks all fed the next targets ("last time" became the deload) and counted in stall reads. Tests had only used hand-built sessions that already carried the flags.
 - A saved workout now keeps `light`, `easy` and `intro` (learning week, never on hotel days). `cleanState` keeps each only when it's `true`.
-- `exposuresRaw` treats a learning-week workout as light only for an exercise with earlier workouts; a brand-new exercise keeps its learning-week numbers as its starting point. The fatigue check skips learning weeks too.
-- `deloadBackfill()` runs in `migrate()` and only adds marks: the current block's learning week, each block's easy mid-block week (from the block's week count), and the last lighter week. Past blocks' learning weeks can't be recovered (blocks didn't record `intro`).
+- `exposuresRaw` treats a learning-week workout as light only for an exercise done within the 3 weeks before it. For a brand-new exercise, or one back after 3+ weeks, the learning week is the fresh starting point. The fatigue check skips learning weeks too.
+- `deloadBackfill()` runs once from `migrate()` (guarded by `state.dlFix`) and only adds marks: the current block's learning week and easy mid-block week (from its week count), and the last lighter week. It skips a block extended with "1 more week" (its easy week moved) and older blocks, so past deloads stay unmarked.
 - **Open question:** after a deload, a lift that was flat for 3 workouts before it still reads as stalled on the first workout back and gets the 10% reset.

@@ -773,19 +773,19 @@ function migrate(){
     state.block = { id:uid(), n:1, start:startOfDay(first ? first.start : Date.now()), weeks:REC_WEEKS[state.goals.exp], auto:true, intro:false, scheme:0 };
   }
   if (goalsOpen == null) goalsOpen = !state.goals.set;
-  deloadBackfill();
+  if (!state.dlFix){ deloadBackfill(); state.dlFix = 1; }   // once: later workouts get their marks when saved
+  expoCache.key = "";   // flags may have changed without the session count changing (backfill, restore)
 }
 // Workouts saved before December 2026 lost their easier-week marks (finishSession didn't keep light, easy or intro), so
-// those weeks fed the next targets. Put the marks back where the block's week count shows them: the current block's
-// learning week, each block's easier mid-block week, and the last lighter week. Only adds marks, never removes one, so it
-// can run on every load.
+// those weeks fed the next targets. Runs once (state.dlFix) and only adds marks: the current block's learning week and
+// easier mid-block week, from its week count, and the last lighter week. A block made longer with "1 more week" (ext) is
+// skipped, since its easy week moved; older blocks are left alone for the same reason.
 function deloadBackfill(){
-  const M = tripWeeks();
-  [...(state.blocks || []), state.block].forEach(b => { if (!b || typeof b !== "object" || !b.start) return;
+  const b = state.block, M = tripWeeks();
+  if (b && typeof b === "object" && b.start && !b.ext){
     const S = blockSessions(b), wks = [...new Set(S.map(x => weekKey(x.end, M)))].sort((x, y) => x - y), mid = easyWeekOf(b.weeks || 0);
-    S.forEach(x => { const k = wks.indexOf(weekKey(x.end, M)) + 1;
-      if (b === state.block && b.intro && k === 1) x.intro = true;
-      if (mid && k === mid) x.easy = true; }); });
+    S.forEach(x => { const k = wks.indexOf(weekKey(x.end, M)) + 1; if (b.intro && k === 1) x.intro = true; if (mid && k === mid) x.easy = true; });
+  }
   const L = state.light; if (L && L.start) state.sessions.forEach(x => { if (!x.away && x.start >= L.start - 60000 && x.start < L.until) x.light = true; });
 }
 
@@ -818,6 +818,7 @@ function cleanState(st){
   // the fuel answer and "ran out of gas" are fixed choices: anything else is dropped, never guessed
   const readyFix = r => { if (r && typeof r === "object" && "fed" in r && !own(READY_PTS.fed, r.fed)) delete r.fed; };
   (st.sessions || []).forEach(x => { if (!x || typeof x !== "object") return; readyFix(x.ready); if ("gas" in x && !own(GAS, x.gas)) delete x.gas; ["light","easy","intro"].forEach(k => { if (k in x && x[k] !== true) delete x[k]; }); });
+  if ("dlFix" in st && st.dlFix !== 1) delete st.dlFix;
   if (st.active && typeof st.active === "object") readyFix(st.active.ready);
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
@@ -1243,8 +1244,8 @@ function exposuresRaw(exId){
     let improved = !prior.length || score > bestScore * 1.005 || (ex.t !== "time" && day > bestDay);
     if (!improved){ const seen = []; improved = core.some(q => { const hit = setPRs(ex, q, prior.concat(seen)).length > 0; seen.push(q); return hit; }); }
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
-    // a learning-week workout is a deload for a lift you'd already done, but the only numbers there are for a new one
-    const introOld = !!s.intro && prior.length > 0;
+    // a learning-week workout is a deload for a lift you did recently; for a new lift, or one back after 3+ weeks, it's the fresh start
+    const introOld = !!s.intro && out.length > 0 && s.end - out[out.length - 1].at < 21*dayMs;   // after a long gap the learning week is the fresh data
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
       back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || it.optSkip || s.light || s.easy || introOld || s.away || it.pain), light:!!(s.light || s.easy || introOld || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
