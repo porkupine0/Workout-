@@ -3890,8 +3890,13 @@ const rampSec = x => klass(x) === "heavy" ? 180 : 0;
 const SS_SWITCH = 20;
 function ssRoundRest(a, b){   // a, b: { x, rest }
   const ra = a.rest || restFor(a.x), rb = b.rest || restFor(b.x);
-  return Math.max(30, Math.round(Math.max(ra - SS_SWITCH - workSec(b.x), rb - SS_SWITCH - workSec(a.x)) / 5) * 5);
+  return Math.max(ssFloor(a.x, b.x), Math.round(Math.max(ra - SS_SWITCH - workSec(b.x), rb - SS_SWITCH - workSec(a.x)) / 5) * 5);
 }
+// The round rest never drops under 60 s when the pair has a compound lift or is two leg exercises: each muscle may be
+// rested, but a hard pair also tires you overall (supersets feel harder: Zhang 2025 meta-analysis, abstract only). 30 s otherwise.
+const ssFloor = (x, y) => [x, y].some(e => ["heavy","comp"].includes(klass(e))) || (LOWER.has(x.m) && LOWER.has(y.m)) ? 60 : 30;
+// what each muscle really rests between its own sets in a round: the round rest, the switch, and the other exercise's set
+const ssGets = (round, other) => round + SS_SWITCH + workSec(other);
 // How your real workouts compare with the estimate: the middle of your last 8 (ignoring ones left running or cut
 // short), kept between 0.75× and 1.35×. Needs 3 workouts before it changes anything.
 function timeFactor(){
@@ -4069,7 +4074,7 @@ function readyText(A){
     G.length ? `Ran out of gas this block: ${G.filter(gasOut).length} of ${plural(G.length, "workout")} answered (${G.filter(x => x.gas === "early").length} early on).` : "",
     pat ? `All time: ${pat}` : ""].filter(Boolean).join(" ");
 }
-const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch, then one rest per round: just enough that each muscle gets its own rest_seconds counting the other exercise's set (at least 30 s). Example: a press with 150 s rest and a curl with 75 s rest get about 90 s per round.`;
+const TIMING_TEXT = `Timing rule the app uses to check each day: 5 min general warm-up; per exercise 1 min to set up plus 3 min of ramp-up sets before a big main lift; each set takes about 50 s (big lifts), 45 s (other compounds) or 40 s (isolation), 1.8× that for one-side-at-a-time exercises (both sides per set), plus its rest between sets. Between exercises: a full rest when the next one trains the same muscles, about 2 minutes when a muscle just helped (rows then curls) or around a big heavy lift, otherwise about 1 minute. A superset alternates two exercises with 20 s to switch, then one rest per round: just enough that each muscle gets its own rest_seconds counting the other exercise's set (at least 60 s when the pair has a compound lift or is two leg exercises, otherwise at least 30 s). Example: a press with 150 s rest and a curl with 75 s rest get about 90 s per round. After the superset's last round, rest at least the longer of the two rest_seconds before the next exercise.`;
 function bodyText(){
   const g = state.goals, out = [], lw = latest("w"), wt = weightTrend(), wa = latest("waist");
   const prof = [g.age ? `${g.age} years old` : "", g.sex === "m" ? "male" : g.sex === "f" ? "female" : "", g.height ? `${g.height} tall` : ""].filter(Boolean).join(", ");
@@ -4791,12 +4796,15 @@ document.addEventListener("click", e => {
       const moreLeft = state.active.items.some(q => q.sets.some(z => !z.done));
       const partner = it.ss ? state.active.items[x+1] : null;
       if (partner && partner.sets.some(z => !z.done)){ state.timer = null; showToast(`Superset: go straight to ${exById(partner.ex).n}`); }
-      else if (moreLeft){ const prevIt = x > 0 && state.active.items[x-1].ss ? state.active.items[x-1] : null, unit = prevIt ? [prevIt, it] : [it];
+      else if (moreLeft){ const prevIt = x > 0 && state.active.items[x-1].ss ? state.active.items[x-1] : null, unit = prevIt ? [prevIt, it] : partner ? [it, partner] : [it];
         if (unit.every(q => q.sets.every(z => z.done))){
           const its = state.active.items, next = its.find((q, i) => i > x && q.sets.some(z => !z.done)) || its.find(q => q.sets.some(z => !z.done));
           const tr = transitionRest(unit.map(q => ({ x:exById(q.ex), rest:q.rest })), { x:exById(next.ex), rest:next.rest });
-          startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
-        } else if (prevIt && prevIt.sets.some(z => !z.done)) startTimer(s.tag === "W" ? Math.min(60, it.rest) : ssRoundRest({ x:exById(prevIt.ex), rest:prevIt.rest }, { x:ex, rest:it.rest }), `Next round: ${exById(prevIt.ex).n}`);
+          const full = unit.length > 1 ? Math.max(...unit.map(q => q.rest || restFor(exById(q.ex)))) : 0;   // a whole superset done: a full rest
+          if (full > tr.sec) startTimer(full, `Next: ${exById(next.ex).n} · superset done: full rest`); else startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
+        } else if (prevIt && prevIt.sets.some(z => !z.done)){ const px = exById(prevIt.ex), rr = ssRoundRest({ x:px, rest:prevIt.rest }, { x:ex, rest:it.rest });
+          if (s.tag === "W") startTimer(Math.min(60, it.rest), `Next round: ${px.n}`);
+          else startTimer(rr, `Next round: ${px.n} · ${(MUSCLE_WORD[ex.m] || ex.m).toLowerCase()} get ~${fmtTime(ssGets(rr, px))} rest in all`); }
         else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
       else state.timer = null;
       // a card above may shrink to one line on this tap: keep the tapped row where your thumb is, then show the next set
