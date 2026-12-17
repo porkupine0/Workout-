@@ -505,10 +505,14 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.askReady = false; state.trips = []; state.sessions = []; summary = null; ready = null; state.timer = null;
     state.days = [{ id:'dS', name:'Legs', items:[{ ex:hip.id, sets:4, lo:8, hi:12, rest:90, ss:true }, { ex:calf.id, sets:3, lo:10, hi:15, rest:90 }, { ex:next.id, sets:3, lo:8, hi:12, rest:90 }] }];
     startSession(state.days[0]); const a = state.active; a.items.forEach(it => it.sets.forEach(q => { q.w = '50'; q.r = '10'; q.rl = '10'; q.rr = '10'; }));
-    const tap = (x, k) => { document.getElementById(`ck-${x}-${k}`).click(); return state.timer ? [state.timer.total, state.timer.label] : null; };
+    const tap = (x, k) => { document.getElementById(`ck-${x}-${k}`).click(); return state.timer ? [state.timer.total, state.timer.note || ''] : null; };
     tap(0, 0); r.round = tap(1, 0); tap(0, 1); tap(1, 1); tap(0, 2); tap(1, 2); r.end = tap(0, 3);   // the first exercise finishes the superset
+    // the time estimate gives the same full rest after a superset
+    const E = (ss) => estTime([{ x:hip, sets:3, rest:90, ss }, { x:calf, sets:3, rest:90 }, { x:next, sets:3, rest:90 }], true);
+    r.estSS = E(true); r.trSec = transitionRest([{ x:hip, rest:90 }, { x:calf, rest:90 }], { x:next, rest:90 }).sec;
+    { const tr0 = transitionRest; transitionRest = (f, t) => f.length > 1 ? { sec:90, why:'' } : tr0(f, t); try{ r.est90 = E(true); } finally{ transitionRest = tr0; } }
     state = JSON.parse(old); summary = null; state.timer = null; render(); return r; });
-  ok(ssEnd.legs === 60 && ssEnd.arms === 30 && ssEnd.round[0] === 60 && /rest in all/.test(ssEnd.round[1]) && ssEnd.end[0] === 90 && /superset done: full rest/.test(ssEnd.end[1]),
+  ok(ssEnd.legs === 60 && ssEnd.arms === 30 && ssEnd.round[0] === 60 && /calves rest ~2:05/.test(ssEnd.round[1]) && ssEnd.end[0] === 90 && /full rest after superset/.test(ssEnd.end[1]) && ssEnd.trSec < 90 && ssEnd.estSS === ssEnd.est90,
     'supersets: 60 s round floor for a compound or leg pair (30 s otherwise), a labeled round timer, and a full rest once the superset is done', JSON.stringify(ssEnd));
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();

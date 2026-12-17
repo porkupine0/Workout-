@@ -2317,7 +2317,7 @@ function beep(){
   }catch(e){}
   try{ navigator.vibrate && navigator.vibrate([200,100,200]); }catch(e){}
 }
-function startTimer(sec, label){ state.timer = { end: Date.now() + sec*1000, total: sec, label, rang:false }; save(); }
+function startTimer(sec, label, note){ state.timer = { end: Date.now() + sec*1000, total: sec, label, rang:false, ...(note ? { note } : {}) }; save(); }   // note: a short line beside the end time
 // the timer only redraws its own bar, never the page, so it can't pull a box you're typing in out from under you
 setInterval(() => {
   const tm = state.timer, a = state.active, b = document.getElementById("tmrBig");
@@ -2410,7 +2410,7 @@ function renderDock(){
     el.className = `timer${over?" over":""}${dockWasOpen?"":" pop"}`; el.setAttribute("role", "timer"); el.setAttribute("aria-live", "off");
     el.innerHTML = `<div class="in">
     <span class="big num" id="tmrBig">${over?"GO":fmtTime(left)}</span>
-    <span><span class="lbl">${over?"Rest's up. Next set!":`Resting · ends ${new Date(tm.end).toLocaleTimeString([], { hour:"numeric", minute:"2-digit" })}`}</span><br><b>${esc(tm.label||"")}</b></span>
+    <span><span class="lbl">${over?"Rest's up. Next set!":(e => tm.note ? `Ends ${e} · ${esc(tm.note)}` : `Resting · ends ${e}`)(new Date(tm.end).toLocaleTimeString([], { hour:"numeric", minute:"2-digit" }))}</span><br><b>${esc(tm.label||"")}</b></span>
     <span class="tb">${over?`<button data-act="tmrClose" id="tmrClose">Close</button>`:`<button data-act="tmrAdd" data-v="-15" id="tmrMinus" aria-label="15 seconds less">−15</button><button data-act="tmrAdd" data-v="15" id="tmrPlus" aria-label="15 seconds more">+15</button><button data-act="tmrClose" id="tmrSkip">Skip</button>`}</span>
     <div class="bar"><span id="tmrBar" style="width:${Math.max(0,Math.min(100,(1-left/tm.total)*100))}%"></span></div></div>`;
   } else {
@@ -3907,7 +3907,7 @@ function estTime(list, raw){   // list: [{ x:exercise, sets, rest, ss }]
   let sec = 300, prev = null;
   for (let i = 0; i < list.length; i++){
     const a = list[i], b = a.ss && list[i+1] ? list[i+1] : null, ra = a.rest || restFor(a.x);
-    if (prev) sec += Math.max(0, transitionRest(prev, a).sec - 60);   // rest before this exercise beyond the setup minute
+    if (prev) sec += Math.max(0, Math.max(transitionRest(prev, a).sec, prev.length > 1 ? Math.max(...prev.map(q => q.rest || restFor(q.x))) : 0) - 60);   // rest before this exercise beyond the setup minute (after a superset, a full rest)
     prev = b ? [a, b] : [a];
     sec += 60 + rampSec(a.x);
     if (b){
@@ -4801,10 +4801,10 @@ document.addEventListener("click", e => {
           const its = state.active.items, next = its.find((q, i) => i > x && q.sets.some(z => !z.done)) || its.find(q => q.sets.some(z => !z.done));
           const tr = transitionRest(unit.map(q => ({ x:exById(q.ex), rest:q.rest })), { x:exById(next.ex), rest:next.rest });
           const full = unit.length > 1 ? Math.max(...unit.map(q => q.rest || restFor(exById(q.ex)))) : 0;   // a whole superset done: a full rest
-          if (full > tr.sec) startTimer(full, `Next: ${exById(next.ex).n} · superset done: full rest`); else startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
+          if (full > tr.sec) startTimer(full, `Next: ${exById(next.ex).n}`, "full rest after superset"); else startTimer(tr.sec, `Next: ${exById(next.ex).n} · ${tr.why}`);
         } else if (prevIt && prevIt.sets.some(z => !z.done)){ const px = exById(prevIt.ex), rr = ssRoundRest({ x:px, rest:prevIt.rest }, { x:ex, rest:it.rest });
           if (s.tag === "W") startTimer(Math.min(60, it.rest), `Next round: ${px.n}`);
-          else startTimer(rr, `Next round: ${px.n} · ${(MUSCLE_WORD[ex.m] || ex.m).toLowerCase()} get ~${fmtTime(ssGets(rr, px))} rest in all`); }
+          else startTimer(rr, `Next round: ${px.n}`, `${(MUSCLE_WORD[ex.m] || ex.m).toLowerCase()} rest ~${fmtTime(ssGets(rr, px))}`); }
         else startTimer(s.tag === "W" ? Math.min(60, it.rest) : it.rest, `Next: ${nx && !nx.done ? ex.n : "next exercise"}`); }
       else state.timer = null;
       // a card above may shrink to one line on this tap: keep the tapped row where your thumb is, then show the next set

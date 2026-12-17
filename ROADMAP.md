@@ -217,3 +217,11 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - `exposuresRaw` treats a learning-week workout as light only for an exercise done within the 3 weeks before it. For a brand-new exercise, or one back after 3+ weeks, the learning week is the fresh starting point. The fatigue check skips learning weeks too.
 - `deloadBackfill()` runs once from `migrate()` (guarded by `state.dlFix`) and only adds marks: the current block's learning week and easy mid-block week (from its week count), and the last lighter week. It skips a block extended with "1 more week" (its easy week moved) and older blocks, so past deloads stay unmarked.
 - **A deload restarts the stall count** (user's call): `targetForBase` reads stalls and slides only from workouts after the last light one, and needs 3 of them to call a stall, so a lift that was flat before a deload isn't cut 10% on the first workout back. The block review's "stuck" read and the "stalled again → swap" read after a 10% reset restart the same way. A real stall still shows after 3 flat workouts back.
+
+## Superset rests, round two (built, December 2026)
+
+**Why:** after a superset the app gave only the 60 s "different muscles" setup time, not the exercise's 1:30, and a 30 s round timer looked like a bug.
+- **After the last round** (whichever exercise finishes it), rest at least the longer of the pair's rests: timer note "full rest after superset". `estTime` gives the same rest, so plan time checks match the timer.
+- **Round rest floor** (`ssFloor`): 60 s when the pair has a compound (heavy or comp) or is two leg exercises; 30 s otherwise. Supersets feel harder overall even when each muscle is rested (Zhang 2025 meta-analysis, abstract only).
+- **Timer note** (`state.timer.note`, optional): the dock's small line shows what the muscle really gets, e.g. "Ends 7:24 AM · calves rest ~2:05" (round rest + 20 s switch + the other exercise's set).
+- **Not fixed:** a report that the page sometimes jumps to the bottom while typing. An instrumented pass (redraws and scroll calls while a box is focused: ✓, RIR, add/remove set, timer ±15/Skip/ring, toast, notes) found none in Chromium; likely iPhone Safari keyboard behavior. Waiting on details from the user.
