@@ -522,6 +522,13 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state.block = { id:'BE', n:1, start:Date.now() - 1000, weeks:6, intro:true, scheme:0 }; startSession(state.days[0]);
     state.active.items[0].sets.forEach(q => { q.w = '100'; q.r = '10'; q.rir = 3; q.done = true; }); finishSession();
     const t = (document.getElementById('effortLine') || {}).textContent || ''; state = JSON.parse(old); summary = null; render(); return t; });
+  const effB = await p.evaluate(() => { const sq = lib().find(e => e.n === 'Back Squat').id, cu = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id;
+    const mk = (rirT, items, f) => effortLine({ rirT, items, ...(f || {}) });
+    return [mk([0, 1], [{ ex:sq, sets:[{ rir:1.5 }, { rir:2 }] }, { ex:cu, sets:[{ rir:0.5 }, { rir:0.5 }] }]),
+      mk([2, 3], [{ ex:cu, sets:[{ rir:1.2 }, { rir:1.2 }] }]),
+      mk([3, 4], [{ ex:cu, sets:[{ rir:1 }, { rir:1 }] }], { intro:true })]; });
+  ok(/Right on plan.*big lifts 1–2/.test(effB[0]) && /Harder than planned/.test(effB[1]) && !/meant to be easier/.test(effB[1]) && /meant to be easier/.test(effB[2]),
+    'effort line: big lifts are judged against their own 1–2 in the last week; "meant to be easier" only on an easier week', JSON.stringify(effB));
   ok(/Right on plan for this week \(aim 3–4\)/.test(effUI), 'a learning-week workout at 3 reps in reserve reads as on plan, not "push closer"', effUI);
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
