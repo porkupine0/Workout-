@@ -514,6 +514,15 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     state = JSON.parse(old); summary = null; state.timer = null; render(); return r; });
   ok(ssEnd.legs === 60 && ssEnd.arms === 30 && ssEnd.round[0] === 60 && /calves rest ~2:05/.test(ssEnd.round[1]) && ssEnd.end[0] === 90 && /full rest after superset/.test(ssEnd.end[1]) && ssEnd.trSec < 90 && ssEnd.estSS === ssEnd.est90,
     'supersets: 60 s round floor for a compound or leg pair (30 s otherwise), a labeled round timer, and a full rest once the superset is done', JSON.stringify(ssEnd));
+  const effT = await p.evaluate(() => [effortNote(3.0, [3, 4]), effortNote(4.0, [1, 2]), effortNote(2.5, [0, 1]), effortNote(1.0, [3, 4]), effortNote(2.0, null), effortNote(3.8, [3, 4])]);
+  ok(/Right on plan.*aim 3–4/.test(effT[0]) && /Easier than planned.*aim 1–2/.test(effT[1]) && /Easier than planned.*aim 0–1/.test(effT[2]) && /Harder than planned/.test(effT[3]) && /usual range/.test(effT[4]) && /Right on plan/.test(effT[5]),
+    'effort line: judged against the reps in reserve the workout was planned at, not one fixed rule', JSON.stringify(effT));
+  const effUI = await p.evaluate(() => { const old = JSON.stringify(state), id = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id;
+    state.askReady = false; state.trips = []; state.sessions = []; summary = null; ready = null; state.light = null; state.days = [{ id:'dE', name:'Pull', items:[{ ex:id, sets:2, lo:8, hi:12, rest:90 }] }];
+    state.block = { id:'BE', n:1, start:Date.now() - 1000, weeks:6, intro:true, scheme:0 }; startSession(state.days[0]);
+    state.active.items[0].sets.forEach(q => { q.w = '100'; q.r = '10'; q.rir = 3; q.done = true; }); finishSession();
+    const t = (document.getElementById('effortLine') || {}).textContent || ''; state = JSON.parse(old); summary = null; render(); return t; });
+  ok(/Right on plan for this week \(aim 3–4\)/.test(effUI), 'a learning-week workout at 3 reps in reserve reads as on plan, not "push closer"', effUI);
   const phaseUI = await p.evaluate(() => { const old = JSON.stringify(state), r = {};
     state.days = [{ id:'dP', name:'Push', items:[{ ex:lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id, sets:3, lo:8, hi:12, rest:90 }] }]; state.trips = []; state.goals.set = true; state.phase = 'cut'; state.tab = 'train'; state.active = null; summary = null; ready = null; render();
     const c = document.getElementById('phaseGo'); r.txt = c ? c.textContent.trim() : null; c && c.click(); r.tab = state.tab; r.open = !!(document.getElementById('goalsPanel') || {}).open;

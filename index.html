@@ -2764,11 +2764,19 @@ function applyFeedback(a, day, ctx){
       it.extra = true; it.fbAdj = 1; it.fbWhy = `${m}: ${c.why}, so one more set today.`; a.items[i] = it; matchMates(a, day, ctx, i); });
   });
 }
+// The effort line compares your average reps in reserve with what this workout was planned at: 3–4 in a learning or
+// easier week, 0–1 in a block's last week. Without a plan (an empty workout), 1–3 is the usual working range.
+function effortNote(avg, t){
+  const lo = t ? Math.min(...t) : 1, hi = t ? Math.max(...t) : 3, aim = lo === hi ? `${lo}` : `${lo}–${hi}`;
+  if (avg > hi + .5) return `. Easier than planned (aim ${aim}). Try pushing a little closer to failure next time.`;
+  if (avg < lo - .5) return lo >= 2 ? `. Harder than planned (aim ${aim}). This week is meant to be easier, so leave a few more reps in the tank.` : `. Closer to failure than planned (aim ${aim}). Recover well.`;
+  return t ? `. Right on plan for this week (aim ${aim}).` : ". Right in the usual range.";
+}
 function summaryView(){
   const s = summary, tg = s.items.filter(it => it.target && it.target.kind !== "new"), hit = tg.filter(hitTarget).length;
   return `<div class="summary"><span class="eyebrow" style="color:inherit;opacity:.7">Workout saved</span><h2 style="font-size:min(1.765rem, 39px)">${esc(s.dayName)} done 💪</h2>
     <div class="stats num"><span><b>${fmtTime((s.end-s.start)/1000)}</b>time</span><span><b>${setsOf(s)}</b>sets</span><span><b>${volumeOf(s).toLocaleString()}</b>${U()} lifted</span></div>
-    ${(()=>{ const r = s.items.flatMap(it=>it.sets).filter(q=>q.rir!=null); if (!r.length) return ""; const avg = r.reduce((a,q)=>a+q.rir,0)/r.length; return `<div style="font-weight:700">Average effort: ${avg.toFixed(1)} reps in reserve${avg>3?". Try pushing a little closer to failure next time.":avg<1?". That's a hard session. Recover well.":". Right in the sweet spot."}</div>`; })()}
+    ${(()=>{ const r = s.items.flatMap(it=>it.sets).filter(q=>q.rir!=null); if (!r.length) return ""; const avg = r.reduce((a,q)=>a+q.rir,0)/r.length; return `<div style="font-weight:700" id="effortLine">Average effort: ${avg.toFixed(1)} reps in reserve${effortNote(avg, s.rirT)}</div>`; })()}
     ${gasRow(s, "gasSum")}${s.gas && gasPattern() ? `<div style="font-size:0.824rem;font-weight:600" id="gasPat">⛽ ${gasPattern()}</div>` : ""}
     ${s.prs && s.prs.length ? (s.prk ? `<div style="font-weight:700">🏆 New PR${s.prs.length>1?"s":""}${s.prs.map(id=>`<div style="font-weight:600">${esc(exById(id).n)}: ${(s.prk[id]||[]).map(esc).join(" · ")}</div>`).join("")}</div>` : `<div style="font-weight:700">🏆 New PR${s.prs.length>1?"s":""}: ${s.prs.map(id=>esc(exById(id).n)).join(", ")}</div>`) : ""}
     ${tg.length ? `<div style="font-weight:700">🎯 Hit your target on ${hit} of ${plural(tg.length, "exercise")}.${hit < tg.length ? " Next time's targets adjust to what you did today." : ""}</div>` : ""}
@@ -4669,7 +4677,8 @@ function finishSession(){
   const wasDue = blockInfo().due;
   const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), ...(a.light ? { light:true } : {}), ...(a.easy ? { easy:true } : {}), ...(a.wk && a.wk.intro && !a.away ? { intro:true } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
   state.sessions.push(sess); state.active = null; state.timer = null; if (sess.away) tripMark(sess);
-  summary = { ...sess, blockDone: !wasDue && blockInfo().due ? state.block.n : 0 };
+  // rirT: the reps in reserve this workout was planned at (the week, a rough day, a lighter week), for the effort line
+  summary = { ...sess, blockDone: !wasDue && blockInfo().due ? state.block.n : 0, rirT: a.wk && Array.isArray(a.wk.rir) ? a.wk.rir : a.away ? [1, 2] : null };
   saveNow(); askPersist(); render(); window.scrollTo(0,0);
 }
 
