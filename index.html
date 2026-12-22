@@ -202,6 +202,13 @@ body:has(#app input:focus) .timer .tb, body:has(#app input:focus) .timer .lbl{di
 .modal .mf{padding:10px 16px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);max-width:620px;width:100%;margin:0 auto}
 .scrollchips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
 .scrollchips .chip{white-space:nowrap;flex:none}
+.where{display:flex;align-items:center;gap:8px;min-width:0}
+.where .gl{flex:none}
+.where .chip{padding:7px 10px}
+.where .scrollchips{flex:1;min-width:0;padding:3px}
+.where input[type=text]{flex:1;min-width:0}
+.where button:not(.chip){flex:none}
+.baserow input[type=text]{width:150px;flex:none}
 .exrow{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line);width:100%;text-align:left;background:transparent;border-radius:0;border-left:0;border-right:0;border-top:0}
 .exrow .n{font-weight:700}
 .exrow .m{font-size:0.765rem;color:var(--muted)}
@@ -633,6 +640,60 @@ function prsOf(s){
   const re = sessionPRs(s.items.filter(it => gymDep(exById(it.ex))), s.end, !!s.away, gymOf(s)), prs = [], prk = {};
   [...new Set(s.items.map(it => it.ex))].forEach(id => { const src = gymDep(exById(id)) ? re : kept; if (src.prs.includes(id)){ prs.push(id); prk[id] = (src.prk || {})[id] || []; } });
   return { prs, prk };
+}
+// ---- Other gyms: the screens ----
+// "Where?" rows: gym = the picked id (null = home), name = what's typed in the new-gym field (null = field closed).
+// The check-in keeps its own on `ready`, so every start opens on Home.
+let emptyAt = { gym:null, name:null }, tagAt = null;   // tagAt: the History row being moved, { sid, name }
+const gymName = id => (gymById(id) || {}).name || "Other gym";
+const whereOf = w => w === "rd" ? ready && (ready.at || (ready.at = { gym:null, name:null })) : w === "empty" ? emptyAt : tagAt;
+// the gym to start at; a name typed but not yet added counts, so tapping Start can't quietly log it at home
+const gymAt = at => at ? (at.name != null && addGym(at.name)) || at.gym : null;
+// sel: the gym shown as picked (null = home); R: the gyms to offer; home: what "not another gym" is called here
+function whereRow(w, at, sel, R, home, wrap){
+  const lbl = w === "tag" ? "" : `<span class="gl">Where?</span>`;
+  if (at.name != null) return `<div class="where">${lbl}<input type="text" id="${w}-gym-name" data-gymname="${w}" value="${esc(at.name)}" placeholder="Gym name" maxlength="40" autocomplete="off" aria-label="New gym's name"><button class="small" data-act="gymAdd" data-w="${w}" id="${w}-gym-add">Add</button><button class="small ghost" data-act="gymCancel" data-w="${w}" id="${w}-gym-cancel" aria-label="Cancel new gym">✕</button></div>`;
+  const chip = (id, label) => `<button class="chip" data-act="gymPick" data-w="${w}" data-g="${esc(id)}" id="${w}-gym-${esc(id) || "home"}" aria-pressed="${(sel || "") === id}">${label}</button>`;
+  return `<div class="where">${lbl}<div class="${wrap ? "chips" : "scrollchips"}">${chip("", home)}${R.map(g => chip(g.id, esc(g.name))).join("")}<button class="chip" data-act="gymNew" data-w="${w}" id="${w}-gym-new">+ Other gym</button></div></div>`;
+}
+// at the start of a workout: the 3 gyms you trained at last (older ones: type the name). During a trip, a hotel or
+// saved start without a gym is a travel workout, so the first chip says so.
+function startWhere(w, travel){
+  const at = whereOf(w), R = recentGyms(), shown = R.slice(0, 3);
+  if (at.gym && !shown.some(g => g.id === at.gym) && gymById(at.gym)) shown.push(gymById(at.gym));
+  return whereRow(w, at, at.gym, shown, travel && tripOn() ? "✈️ Trip" : "Home");
+}
+// on a History row: where it was, and a tap to move it
+function gymTagRow(s, i){
+  if (s.away) return "";
+  const g = gymOf(s), open = tagAt && tagAt.sid === s.id;
+  return `<button class="small ghost" data-act="gymTag" data-sid="${esc(s.id)}" id="gt-${i}" aria-expanded="${!!open}" style="align-self:flex-start;max-width:100%">📍 ${g ? `At ${esc(gymName(g))} · change` : "At another gym?"}</button>${open ? `<div id="tagBox" style="display:flex;flex-direction:column;gap:6px">${whereRow("tag", tagAt, g, recentGyms(), "Home", true)}<p class="hint" style="font-size:0.735rem">Where was this one? Machine, cable, Smith and plate weights are only compared within the same gym. Barbells and dumbbells count everywhere.</p></div>` : ""}`;
+}
+function moveSession(sid, g){
+  const s = state.sessions.find(x => x.id === sid), was = s ? gymOf(s) : null;
+  tagAt = null;
+  if (s && was !== (g || null) && setSessionGym(sid, g)) showToast(g ? `Moved to ${esc(gymName(g))}.` : "Moved back to Home.");
+  render();
+}
+// Starting resistance: one field, or with other gyms one each for Home, the gym you're at, and every gym where you've
+// done this machine
+function baseFields(ex){
+  const at = ctxGym(), used = id => state.sessions.some(s => gymOf(s) === id && s.items.some(it => it.ex === ex.id && it.sets.some(q => q.done)));
+  const others = gymDep(ex) ? (state.gyms || []).filter(g => g.id === at || baseKnown(ex, g.id) || used(g.id)) : [];
+  const input = (g, id, style) => `<input type="text" inputmode="decimal" id="${id}" data-base="${esc(ex.id)}" data-gym="${esc(g || "")}" value="${baseKnown(ex, g) ? baseOf(ex, g) : ""}" placeholder="${baseLikely(ex) ? (others.length ? "Sticker, e.g. 75" : "Check the machine's sticker, e.g. 75") : "0 for most exercises"}" autocomplete="off" style="${style}">`;
+  const note = `<span class="hint" style="font-size:0.735rem">What the machine adds before any plates. Keep logging plates only; the app adds this for jumps, back-offs and estimated 1RM.${others.length ? " Each gym's machine has its own." : ""}</span>`;
+  if (!others.length) return `<label class="hint" for="xp-base" style="font-weight:700">Starting resistance (${U()})</label>
+    ${input(null, "xp-base", "max-width:220px")}
+    ${note}`;
+  return `<span class="hint" style="font-weight:700">Starting resistance (${U()})</span>
+    ${[{ id:null, name:"Home" }, ...others].map(g => { const id = g.id ? `xp-base-${esc(g.id)}` : "xp-base"; return `<label class="row baserow" for="${id}"><span class="grow">${esc(g.name)}</span>${input(g.id, id, "")}</label>`; }).join("")}
+    ${note}`;
+}
+// the 1RM chart's note for the workouts it leaves out
+function skipNote(skipped){
+  const n = skipped.length, hotel = skipped.filter(q => q.away).length; if (!n) return "";
+  const what = hotel === n ? plural(n, "hotel workout") : hotel ? `${plural(n, "workout")} at hotels and other gyms` : `${plural(n, "workout")} at other gyms`;
+  return `<p class="hint" id="skipNote" style="font-size:0.735rem">${what} not shown.</p>`;
 }
 // the side you led with the last time you did this exercise
 function lastFirst(exId){ for (let i = state.sessions.length - 1; i >= 0; i--){ const it = state.sessions[i].items.find(q => q.ex === exId && q.first); if (it) return { side:it.first, at:state.sessions[i].end }; } return null; }
@@ -2148,6 +2209,7 @@ function fuelView(){
     <div class="chips">${FED_Q[2].map(([v, txt]) => `<button class="chip" data-act="rdPick" data-k="fed" data-v="${v}" id="rd-fed-${v}" aria-pressed="${a.fed === v}">${txt}</button>`).join("")}</div>
     ${fasted(a) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}
     ${lv !== "normal" ? `<p class="${lv === "rough" || lv === "recovery" ? "err" : lv === "great" ? "ok" : "hint"}" style="margin:0">${READY_MSG[lv]}</p>` : ""}
+    ${startWhere("rd", !!ready.saved)}
     <button class="primary" data-act="rdStart" id="rdStart">Start ${esc(readyDayName())}</button>
     <button class="ghost small" data-act="rdSkip" id="rdSkip">Skip</button></div></div>`;
 }
@@ -2159,6 +2221,7 @@ function readyView(){
     ${READY_Q.map(([k, l, opts]) => `<div class="rdrow"><span class="gl">${l}${k === "sore" ? " <span class=\"hint\" style=\"font-weight:400\">(1 none · 5 painful)</span>" : k === "energy" ? " <span class=\"hint\" style=\"font-weight:400\">(1 empty · 5 great)</span>" : ""}</span><div class="chips">${opts.map(([v, txt]) => `<button class="chip" data-act="rdPick" data-k="${k}" data-v="${v}" id="rd-${k}-${v}" aria-pressed="${a[k]===v}">${txt}</button>`).join("")}</div><span class="hint" style="font-size:0.765rem">${READY_MEAN[k][a[k]] || ""}</span>${k === "fed" && fasted(a) ? `<span class="hint" id="fedHint" style="font-size:0.765rem">🍌 ${FED_HINT}</span>` : ""}</div>`).join("")}
     ${(lv => `<p class="${lv === "rough" || lv === "recovery" ? "err" : lv === "great" ? "ok" : "hint"}"><b>Score ${(t => t > 0 ? "+" + t : t < 0 ? "−" + -t : t)(readyScore(a))}.</b> ${READY_MSG[lv]}</p>`)(readyLevel(a))}
     <details><summary class="hint" style="cursor:pointer">How the score works</summary><p class="hint" style="font-size:0.765rem;margin-top:6px">Sleep: under 6 h −2, 6–6:45 −1, 6:45–7:30 0, 7:30–8:15 +1, 8:15+ +1. Soreness: 1–2 → 0, 3 → −1, 4 → −2, 5 → −3. Energy: 1 → −2, 2 → −1, 3 → 0, 4 → +1, 5 → +2. Last ate doesn't change the score or your weights. Fasted protects your late sets instead: no extra sets, and the last set of a 4-set exercise is optional.<br>Total +2 or more: great · −1 to +1: normal · −2 to −3: off · −4 to −5: rough · −6 or less: recovery. Soreness 5 is always at least a rough day, and soreness 4 or 5 can't be a great one.<br>Rough, off and recovery days don't count toward a stall unless you make progress anyway.</p></details>
+    ${startWhere("rd", !!ready.saved)}
     <button class="primary" data-act="rdStart" id="rdStart">Start ${esc(day.name)}</button>
     <button class="ghost small" data-act="rdNever" id="rdNever">Start, and stop asking before workouts</button></div></div></div>`;
 }
@@ -2613,7 +2676,7 @@ function savedPanel(){
           <div class="btnrow"><button class="small" data-act="svAdd" data-i="${i}" id="sv-add-${i}">+ Add exercises</button><button class="small" data-act="svRename" data-i="${i}" id="sv-ren-${i}">Rename</button><button class="small danger" data-act="svDel" data-i="${i}" id="sv-del-${i}">${confirmKey === "sv" + i ? "Tap again to delete" : "Delete"}</button></div>
           <p class="hint" style="font-size:0.735rem">Sets × rep range for each. Weights come from each exercise's history when you start it.</p></details></div>`; }).join("")}</div>`;
 }
-function quickStart(){ return savedPanel() + `<button class="ghost" data-act="startEmpty" id="startEmpty">Start an empty workout</button>`; }
+function quickStart(){ return savedPanel() + `<div style="display:flex;flex-direction:column;gap:8px">${startWhere("empty", true)}<button class="ghost" data-act="startEmpty" id="startEmpty">Start an empty workout</button></div>`; }
 
 // Where you are in the block, and the prompt to refresh when it's done (or early, if most lifts have stalled)
 function blockCard(){
@@ -2735,6 +2798,7 @@ function sessionView(){
   return `<div class="sesshead"><div class="grow"><small>${esc(a.dayName)}${w ? ` · week ${Math.min(w.week, w.weeks)} of ${w.weeks}` : ""}</small><span class="clock num" id="sessClock">${fmtTime((Date.now()-a.start)/1000)}</span></div><span class="num" style="font-weight:700">${done}/${total} sets</span></div>
     ${a.ready && a.ready.level !== "normal" ? `<p class="${a.ready.level === "rough" || a.ready.level === "recovery" ? "err" : a.ready.level === "great" ? "ok" : "hint"}" style="margin:-4px 0 0">${READY_MSG[a.ready.level]}</p>` : ""}
     ${a.coach ? `<p class="notepre" style="margin:-4px 4px 0">🤖 ${esc(a.coach)}</p>` : ""}
+    ${gymOf(a) ? `<p class="hint" id="sessGym" style="margin:-4px 4px 0">📍 <b>${esc(gymName(a.gym))}</b>: machine, cable and Smith numbers here are this gym's own.</p>` : ""}
     ${a.away ? `<p class="hint" style="margin:-4px 4px 0">✈️ Travel workout: it keeps the muscles working but doesn't change your home targets, block week or what's up next.</p>` : ""}
     ${a.light ? `<p class="hint" style="margin:-4px 4px 0">🌙 Lighter week: one set fewer, same weights, stop 3–4 reps before failure.</p>` : ""}
     ${w ? `<p class="hint" style="margin:-6px 4px 0">${w.intro ? "Learning week: one set fewer per exercise. Stop 3–4 reps short of failure and find your working weights." : a.easy ? "Easier mid-block week: one set fewer per exercise, same weights, stop 3–4 reps short of failure. The build-up starts again next week." : w.week >= w.weeks ? "Last week of the block: take working sets to 0–1 reps short of failure (big barbell lifts: 1–2)." : `This week: stop working sets ${w.rir[0]}–${w.rir[1]} reps short of failure.`}</p>` : ""}
@@ -2885,6 +2949,7 @@ function effortLine(s){
 function summaryView(){
   const s = summary, tg = s.items.filter(it => it.target && it.target.kind !== "new"), hit = tg.filter(hitTarget).length;
   return `<div class="summary"><span class="eyebrow" style="color:inherit;opacity:.7">Workout saved</span><h2 style="font-size:min(1.765rem, 39px)">${esc(s.dayName)} done 💪</h2>
+    ${gymOf(s) ? `<div style="font-weight:700" id="sumGym">📍 At ${esc(gymName(s.gym))}</div>` : ""}
     <div class="stats num"><span><b>${fmtTime((s.end-s.start)/1000)}</b>time</span><span><b>${setsOf(s)}</b>sets</span><span><b>${volumeOf(s).toLocaleString()}</b>${U()} lifted</span></div>
     ${(()=>{ const e = effortLine(s); return e ? `<div style="font-weight:700" id="effortLine">${e}</div>` : ""; })()}
     ${gasRow(s, "gasSum")}${s.gas && gasPattern() ? `<div style="font-size:0.824rem;font-weight:600" id="gasPat">⛽ ${gasPattern()}</div>` : ""}
@@ -3080,6 +3145,7 @@ function historyView(){
   const shown = [...state.sessions].map((s,i)=>[s,i]).reverse().slice(0, histShow), more = state.sessions.length - shown.length;
   const list = shown.map(([s,i]) => `<div class="sess"><div class="sh"><b>${esc(s.dayName)}</b><span class="sm">${fmtDate(s.end)}</span></div>
     <span class="sm num">${fmtTime((s.end-s.start)/1000)} · ${plural(setsOf(s),"set")} · ${volumeOf(s).toLocaleString()} ${U()}${(n => n ? ` · 🏆 ${plural(n,"PR")}` : "")(prsOf(s).prs.length)}${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && FED_LOW.has(s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${gasOut(s) ? ` · ⛽ ${GAS_WORD[s.gas]}` : ""}${s.from === "photo" ? " · 📷 from a photo" : ""}</span>
+    ${gymTagRow(s, i)}
     <details id="hdet-${esc(s.id)}"><summary>Details</summary>${s.items.map((it, ii) => ({ it, ii })).filter(({ it }) => it.sets.some(x=>x.done)).map(({ it, ii })=>{ const ex = exById(it.ex); return `<div class="ex num"><b>${esc(ex.n)}:</b> ${it.sets.filter(x=>x.done).map(x=>fmtSet(x, ex.t)).join(", ")}${it.first ? ` · started ${SIDE[it.first].toLowerCase()}` : ""} <button class="chip" style="padding:2px 8px;font-size:0.706rem" data-act="histPain" data-sid="${esc(s.id)}" data-i="${ii}" id="hp-${esc(s.id)}-${ii}" aria-pressed="${!!it.pain}">😣 ${it.pain ? "Hurt" : "Hurt?"}</button></div>`; }).join("") || `<div class="ex hint">No completed sets.</div>`}
       ${gasRow(s, "gh-" + i)}
       <button class="small" style="margin-top:6px" data-act="saveHist" data-sid="${esc(s.id)}" id="svh-${i}">💾 Save as a workout</button>
@@ -3099,16 +3165,16 @@ function exPageView(){
   const tiles = `<div class="tiles">${[[pts.length, "workouts"], [last ? agoTxt(last.at) : "–", "last done"], ...(ex.t === "time" || isAssisted(ex) ? [] : [[best ? Math.round(best) : "–", `best est. 1RM (${U()})`], [heavy ? +heavy.toFixed(1) : "–", `heaviest (${U()})`]])].map(([v, l]) => `<div class="tile"><div class="v num">${v}</div><div class="l">${l}</div></div>`).join("")}</div>`;
   return `<div class="modal keep" role="dialog" aria-modal="true" aria-label="Exercise: ${esc(ex.n)}"><div class="mb" style="padding-top:calc(16px + env(safe-area-inset-top,0px))"><div class="inner" style="display:flex;flex-direction:column;gap:12px;padding-bottom:24px">
     <div><h2>${esc(ex.n)}</h2><span class="hint">${esc(ex.m)} · ${EQ[ex.e] || ""} · ${{ heavy:"big compound lift", comp:"compound", iso:"isolation", time:"timed hold" }[klass(ex)] || ""}</span></div>
+    ${ctxGym() && gymDep(ex) ? `<p class="hint" id="xpGym">📍 These are ${esc(gymName(ctxGym()))}'s numbers. Other gyms' are kept apart.</p>` : ""}
     ${tiles}
     ${spark ? `<div class="eyebrow">Estimated 1RM (${U()})</div>${spark}` : ""}
+    ${pts.length ? skipNote(skipped) : ""}
     ${repRecords(ex)}
     <p class="tip">💡 ${esc(formTip(ex))}</p>
     <p class="tip">⏱ ${restTip(ex)}</p>
     <label class="lbl2" for="xp-note">My notes (shown in every workout)</label>
     <textarea id="xp-note" data-note="${esc(ex.id)}" placeholder="Seat height, grip, cues…" maxlength="300">${esc(note)}</textarea>
-    ${loaded(ex) && ex.t !== "time" && !isAssisted(ex) ? `<label class="hint" for="xp-base" style="font-weight:700">Starting resistance (${U()})</label>
-    <input type="text" inputmode="decimal" id="xp-base" data-base="${esc(ex.id)}" value="${baseOf(ex) || ""}" placeholder="${baseLikely(ex) ? "Check the machine's sticker, e.g. 75" : "0 for most exercises"}" autocomplete="off" style="max-width:220px">
-    <span class="hint" style="font-size:0.735rem">What the machine adds before any plates. Keep logging plates only; the app adds this for jumps, back-offs and estimated 1RM.</span>` : ""}
+    ${loaded(ex) && ex.t !== "time" && !isAssisted(ex) ? baseFields(ex) : ""}
     ${loaded(ex) && ex.t !== "time" ? `<label class="hint" for="xp-step" style="font-weight:700">Smallest jump here (${U()})</label>
     <input type="text" inputmode="decimal" id="xp-step" data-stepx="${esc(ex.id)}" value="${ownStep(ex) || ""}" placeholder="Default ${stepFor({ ...ex, id:"" }, 100)}" autocomplete="off" style="max-width:220px">
     <span class="hint" style="font-size:0.735rem">Have microplates, half-pins or add-on weights? Set the smallest step and jumps use it.</span>` : ""}
@@ -3225,13 +3291,13 @@ function progressView(){
   // exercise detail
   const done = [...new Set(S.flatMap(s => s.items.filter(it=>it.sets.some(x=>x.done)).map(it=>it.ex)))].sort((a,b)=>exById(a).n.localeCompare(exById(b).n));
   if (!progressEx || !done.includes(progressEx)) progressEx = prList.length ? prList[0][0] : done[0];
-  const ex = exById(progressEx), { pts, spark } = exHistory(progressEx, null);
+  const ex = exById(progressEx), { pts, spark, skipped } = exHistory(progressEx, null);
   const detail = `<div class="panel"><h3>Exercise history</h3>
     <select id="progressEx" aria-label="Exercise">${done.map(id=>`<option value="${id}" ${id===progressEx?"selected":""}>${esc(exById(id).n)}</option>`).join("")}</select>
     <button class="small" data-act="exPage" data-id="${esc(ex.id)}" id="xpg-prog">📖 Open the full exercise page</button>
     ${spark ? `<div class="eyebrow">Estimated 1RM (${U()})</div>${spark}` : ""}
     ${repRecords(ex, null)}
-    ${pts.length ? "" : `<p class="hint">${EX_ELSEWHERE}</p>`}
+    ${pts.length ? skipNote(skipped) : `<p class="hint">${EX_ELSEWHERE}</p>`}
     <div class="tablewrap" ${pts.length ? "" : "hidden"}><table class="st"><thead><tr><th>Date</th><th>Sets</th>${ex.t==="time"?"":"<th>Best e1RM</th>"}</tr></thead><tbody>${pts.slice().reverse().map(p=>`<tr><td>${fmtDate(p.at)}</td><td>${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div></div>`;
   // charts fold away so the page stays short; simple mode leaves out the coaching panels
   const fold = (id, title, html) => `<details class="fold" id="${id}"><summary class="foldsum">${title}</summary>${html}</details>`;
@@ -4661,6 +4727,7 @@ function savedDay(id){ const t = state.saved.find(z => z.id === id); return t ? 
 // gym (optional): the id of another gym you're training at today; left out or null = home. It's a regular workout there,
 // even during a trip, unless it's one of the trip's own hotel days.
 function startSession(day, rd, gym){
+  emptyAt = { gym:null, name:null };   // every start leaves the next one on Home
   gym = gym && gymById(gym) && !(day && day.away) ? gym : null;
   const ctx = sessionCtx(day ? day.id : null), on = tripOn(), away = day && day.away ? day.away : on && !gym && (!day || day.savedId) ? { trip:on.id, date:dkey(Date.now()) } : null;
   // hotel sets are few and hard: 1–2 reps short of failure (3–4 in an easier week), not the block's learning-week deload
@@ -4809,14 +4876,24 @@ document.addEventListener("click", e => {
   { const fe = document.activeElement; if (fe && fe !== b && fe.matches && fe.matches("input,textarea") && !fe.closest(".modal") && !b.matches("input,textarea,select")) fe.blur(); }
   const act = b.dataset.act, d = b.dataset.d != null ? +b.dataset.d : null, x = b.dataset.x != null ? +b.dataset.x : null;
   switch(act){
-    case "tab": state.tab = b.dataset.v; summary = null; save(); render(); window.scrollTo(0,0); break;
+    case "tab": state.tab = b.dataset.v; summary = null; emptyAt = { gym:null, name:null }; tagAt = null; save(); render(); window.scrollTo(0,0); break;
+    case "gymPick": { const w = b.dataset.w, at = whereOf(w), g = b.dataset.g || null; if (!at) break;
+      if (w === "tag"){ moveSession(at.sid, g); break; }
+      at.gym = g; render(); break; }
+    case "gymNew": { const w = b.dataset.w, at = whereOf(w); if (!at) break; at.name = ""; render(); const el = document.getElementById(w + "-gym-name"); if (el) el.focus(); break; }
+    case "gymCancel": { const at = whereOf(b.dataset.w); if (at) at.name = null; render(); break; }
+    case "gymAdd": { const w = b.dataset.w, at = whereOf(w); if (!at) break; const id = addGym(at.name);
+      if (!id){ showToast("Type the gym's name first."); render(); break; }
+      if (w === "tag"){ moveSession(at.sid, id); break; }
+      at.gym = id; at.name = null; render(); break; }
+    case "gymTag": tagAt = tagAt && tagAt.sid === b.dataset.sid ? null : { sid:b.dataset.sid, name:null }; render(); break;
     // the check-in starts on typical answers, but never on a fuel answer; with the check-in off, only the fuel question shows
     case "startDay": ready = state.askReady ? { i:+b.dataset.i, a:{ sleep:"730-815", sore:"2", energy:"3" } } : { i:+b.dataset.i, a:{}, fuel:true }; render(); break;
     case "rdPick": ready.a[b.dataset.k] = b.dataset.v; render(); break;
     case "rdClose": ready = null; render(); break;
     // stops the full check-in only; a fuel answer already given is kept, and the one-tap fuel question still shows next time
-    case "rdNever": { state.askReady = false; const r = ready; ready = null; save(); if (r){ const f = own(READY_PTS.fed, r.a.fed) ? { fed:r.a.fed } : null; startSession(r.saved ? savedDay(r.saved) : state.days[r.i], f ? { ...f, level:readyLevel(f) } : undefined); } showToast("Okay, no check-in before workouts. Turn it back on in Program → Settings."); break; }
-    case "rdSkip": { const r = ready; ready = null; if (r) startSession(r.saved ? savedDay(r.saved) : state.days[r.i]); break; }
+    case "rdNever": { state.askReady = false; const r = ready; ready = null; save(); if (r){ const f = own(READY_PTS.fed, r.a.fed) ? { fed:r.a.fed } : null; startSession(r.saved ? savedDay(r.saved) : state.days[r.i], f ? { ...f, level:readyLevel(f) } : undefined, gymAt(r.at)); } showToast("Okay, no check-in before workouts. Turn it back on in Program → Settings."); break; }
+    case "rdSkip": { const r = ready; ready = null; if (r) startSession(r.saved ? savedDay(r.saved) : state.days[r.i], undefined, gymAt(r.at)); break; }
     case "tripNew": { const last = trips().slice(-1)[0]; tripDraft = { from:dkey(addDays(Date.now(), 1)), to:dkey(addDays(Date.now(), 7)), kit:{ ...KIT_DEF, ...(last ? last.kit : {}), cable:last ? last.kit.cable : null } }; render(); break; }
     case "tripEdit": { tripAsk = null; const tr = tripOn() || tripAhead(); if (tr){ tripDraft = { id:tr.id, from:tr.from, to:tr.to, kit:{ ...tr.kit } }; render(); } break; }
     case "tripFormClose": tripDraft = null; render(); break;
@@ -4846,7 +4923,7 @@ document.addEventListener("click", e => {
     case "buildToggle": state.buildOn = state.buildOn === false; save(); render(); break;
     case "calToggle": state.calOn = state.calOn === false; save(); render(); break;
     case "rdStart": { const r = ready; ready = null; const day = r.saved ? savedDay(r.saved) : state.days[r.i];
-      if (r.fuel && !own(READY_PTS.fed, r.a.fed)) startSession(day); else startSession(day, { ...r.a, level:readyLevel(r.a) }); break; }
+      if (r.fuel && !own(READY_PTS.fed, r.a.fed)) startSession(day, undefined, gymAt(r.at)); else startSession(day, { ...r.a, level:readyLevel(r.a) }, gymAt(r.at)); break; }
     case "askReady": state.askReady = b.dataset.v === "1"; save(); render(); break;
     case "bar": state.bar = +b.dataset.v; save(); render(); break;
     case "addWU": { const it = state.active.items[x], ex = exById(it.ex), work = it.sets.find(q => q.tag !== "W"), ws = warmupSets(ex, num(work && work.w) || 0);
@@ -4884,7 +4961,7 @@ document.addEventListener("click", e => {
     case "pvDel": confirmThen("pvdel", () => { const id = viewPhoto; state.body.photos = photos().filter(q => q.id !== id); viewPhoto = null; dropCache(id); idbDel(id).catch(() => {}); save(); showToast("Photo deleted."); render(); }); break;
     case "phAnalyze": { const ph = photos().find(q => q.id === b.dataset.id); if (ph){ delete ph.err; analyzePhoto(ph); } break; }
     case "cmpPose": cmp.pose = b.dataset.v; cmp.a = cmp.b = null; render(); break;
-    case "startEmpty": startSession(null); break;
+    case "startEmpty": startSession(null, undefined, gymAt(emptyAt)); break;
     case "startSaved": { const t = state.saved[+b.dataset.i]; if (!t) break; ready = state.askReady ? { i:-1, saved:t.id, a:{ sleep:"730-815", sore:"2", energy:"3" } } : { i:-1, saved:t.id, a:{}, fuel:true }; render(); break; }
     case "svBuild": picker = { target:"newSaved", q:"", m:"All", e:"All", sel:[] }; render(); break;
     case "svAdd": picker = { target:"saved", d:+b.dataset.i, q:"", m:"All", e:"All", sel:[] }; render(); break;
@@ -5177,7 +5254,8 @@ document.addEventListener("input", e => {
   if (t.dataset.svf){ const sv = state.saved[+t.dataset.i], it = sv && sv.items[+t.dataset.j], v = parseInt(t.value, 10);
     if (it && v > 0){ const k = t.dataset.svf; it[k] = k === "sets" ? Math.min(8, v) : Math.min(50, v); save(); } }
   if (t.dataset.stepx){ const v = parseFloat(t.value.replace(",", ".")); (state.steps || (state.steps = {})); if (t.value.trim() === "" || !(v > 0)) delete state.steps[t.dataset.stepx]; else if (v <= 50) state.steps[t.dataset.stepx] = v; save(); }
-  if (t.dataset.base){ const v = parseFloat(t.value.replace(",", ".")); if (t.value.trim() === "") setBase(t.dataset.base, null); else if (!isNaN(v)) setBase(t.dataset.base, v); }
+  if (t.dataset.base){ const v = parseFloat(t.value.replace(",", ".")), g = t.dataset.gym || null; if (t.value.trim() === "") setBase(t.dataset.base, null, g); else if (!isNaN(v)) setBase(t.dataset.base, v, g); }
+  if (t.dataset.gymname){ const at = whereOf(t.dataset.gymname); if (at) at.name = t.value; }
   if (t.dataset.rcw != null && oreach){ oreach[+t.dataset.rcw].cw = t.value; }
   if (t.dataset.rcr != null && oreach){ oreach[+t.dataset.rcr].cr = t.value; }
   if (t.dataset.gtext){ state.goals[t.dataset.gtext] = t.value.slice(0, 600); save(); }
@@ -5217,6 +5295,7 @@ document.addEventListener("change", e => {
   if (t.id === "calTime" && /^\d{2}:\d{2}$/.test(t.value)){ state.cal = { ...calNow(), time:t.value }; save(); render(); }
 });
 document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.dataset && e.target.dataset.gymname){ e.preventDefault(); const add = document.getElementById(`${e.target.dataset.gymname}-gym-add`); if (add) add.click(); return; }
   if (e.key === "Enter" && e.target.dataset && e.target.dataset.f){ e.preventDefault(); const f = e.target.dataset.f, x = e.target.dataset.x, s = e.target.dataset.s;
     const next = f === "w" ? document.getElementById(`r-${x}-${s}`) : f === "rl" ? document.getElementById(`rr-${x}-${s}`) : null; if (next) next.focus(); else e.target.blur(); }
 });

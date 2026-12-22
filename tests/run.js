@@ -759,6 +759,52 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     const flat = [[140,10],[140,9],[140,8]]; set([mk('a', 3, SM, flat, fb), mk('b', 2, SM, flat, fb)]); out.home = muscleCall('Chest').call; out.fromGym = atGym(g, () => muscleCall('Chest').call);
     set([mk('a', 3, SM, flat, fb), mk('b', 2, SM, flat, fb), mk('v', 1, SM, [[100,10]], { gym:g, ...fb })]); out.blind = muscleCall('Chest').call; reset(); return out; });
   ok(gyFb.home === 'more' && gyFb.fromGym === 'more' && gyFb.blind === 'hold', 'gyms: muscle feedback compares each workout within its own gym', JSON.stringify(gyFb));
+  // ---- other gyms, the screens: clicked through like a person would ----
+  const guDay = () => p.evaluate(() => { const { SM, BB, mk, reset } = __G; reset(); ready = null; exPage = null; tagAt = null; emptyAt = { gym:null, name:null }; state.askReady = false; state.tab = 'train'; state.sessions = [mk('g0', 1, SM, [[140,10],[140,9],[140,8]])];
+    state.days = [{ id:'d1', name:'Day', items:[{ ex:SM, sets:3, lo:8, hi:12 }, { ex:BB, sets:3, lo:8, hi:12 }] }]; state.block = { id:'k', n:1, start:Date.now() - 20*864e5, weeks:5, intro:false, scheme:0 }; save(); render(); });
+  const guAct = () => p.evaluate(() => state.active && { gym:state.active.gym ? gymName(state.active.gym) : null, away:!!state.active.away });
+  const guDrop = () => p.evaluate(() => { state.active = null; state.timer = null; render(); });
+  const guStart = {}; await guDay();
+  await p.click('#start-0'); guStart.def = await p.getAttribute('#rd-gym-home', 'aria-pressed');
+  await p.click('#rd-gym-new'); await p.fill('#rd-gym-name', 'Vegas'); await p.click('#rdStart'); guStart.typed = await guAct();   // typed, not added: it still counts
+  guStart.label = await p.textContent('#sessGym'); guStart.hint = await p.textContent('#app'); await guDrop();
+  await p.click('#start-0'); guStart.again = await p.getAttribute('#rd-gym-home', 'aria-pressed'); await p.click('#rdStart'); guStart.home = await guAct(); guStart.homeLabel = await p.$$eval('#sessGym', e => e.length); await guDrop();
+  const guVegas = await p.evaluate(() => state.gyms[0].id);
+  await p.click(`#empty-gym-${guVegas}`); await p.click('#startEmpty'); guStart.empty = await guAct(); await guDrop();
+  await p.click('#startEmpty'); guStart.emptyHome = await guAct(); await guDrop();
+  await p.click(`#empty-gym-${guVegas}`); await p.click('#start-0'); await p.click('#rdStart'); guStart.reset = await p.evaluate(() => emptyAt.gym === null && !state.active.gym); await guDrop();
+  await p.click('#empty-gym-new'); await p.fill('#empty-gym-name', 'Reno'); await p.press('#empty-gym-name', 'Enter'); guStart.enter = await p.evaluate(() => emptyAt.name === null && gymName(emptyAt.gym));
+  await p.evaluate(() => { state.askReady = true; addGym('A gym with a very long name indeed'); addGym('Another long gym name here'); render(); });
+  await p.click('#start-0'); guStart.row = await p.$eval('.modal .where', e => [e.offsetHeight, document.documentElement.scrollWidth]); guStart.chips = await p.$$eval('.modal .where .chip', e => e.length);
+  await p.click('#rdClose'); await p.evaluate(() => { state.askReady = false; }); await p.click('#start-0'); guStart.picked = await p.textContent('.modal .where .chip >> nth=1'); await p.click('.modal .where .chip >> nth=1'); await p.click('#rdSkip'); guStart.skip = await guAct(); await guDrop();
+  await p.evaluate(() => { state.askReady = true; }); await p.click('#start-0'); await p.click('#rd-gym-new'); await p.fill('#rd-gym-name', 'Vegas'); await p.click('#rdNever'); guStart.never = await guAct(); await guDrop();
+  await p.evaluate(() => { state.trips = [{ id:'t', from:dkey(Date.now()), to:dkey(Date.now()), kit:{ ...KIT_DEF }, plan:[] }]; render(); }); guStart.trip = await p.textContent('#empty-gym-home');
+  ok(guStart.def === 'true' && guStart.again === 'true' && guStart.typed.gym === 'Vegas' && guStart.home.gym === null && guStart.homeLabel === 0 && /Vegas/.test(guStart.label) && /New machine: pick a weight/.test(guStart.hint), 'gym screens: Home is the default, a new gym can be named at start, and the workout names it', JSON.stringify({ ...guStart, hint:'' }));
+  ok(guStart.empty.gym === 'Vegas' && guStart.emptyHome.gym === null && guStart.enter === 'Reno' && guStart.skip.gym === guStart.picked && guStart.chips === 5 && guStart.never.gym === 'Vegas' && guStart.reset && /Trip/.test(guStart.trip), 'gym screens: empty, skip and never-ask starts carry the gym', JSON.stringify({ ...guStart, hint:'' }));
+  ok(guStart.row[0] < 56 && guStart.row[1] <= 390, 'gym screens: the Where row stays one line at 390 px', JSON.stringify(guStart.row));
+  // moving a past workout from History, and back
+  await guDay(); const guIds = await p.evaluate(() => { const { SM, mk, set } = __G, aw = { away:{ trip:'x', date:'2026-01-01' } };
+    set([mk('h', 3, SM, [[140,10],[140,9],[140,8]]), mk('t', 2, SM, [[60,10]], aw), mk('v', 1, SM, [[160,9],[160,8],[160,8]])]); state.tab = 'history'; save(); render(); return { SM, raw:JSON.stringify(state.sessions) }; });
+  const guTag = {}; guTag.hotel = await p.$$eval('#gt-1', e => e.length); guTag.before = await p.textContent('#gt-2'); await p.click('#gt-2'); await p.click('#tag-gym-new'); await p.fill('#tag-gym-name', 'Vegas'); await p.click('#tag-gym-add');
+  guTag.after = await p.textContent('#gt-2'); guTag.closed = await p.$$eval('#tagBox', e => e.length); guTag.moved = await p.evaluate(SM => [gymName(state.sessions[2].gym), targetFor({ ex:SM, sets:3, lo:8, hi:12 }, __G.ctx).w, exHistory(SM, null).pts.length], guIds.SM);
+  await p.click('#gt-2'); guTag.pressed = await p.getAttribute(`#tag-gym-${await p.evaluate(() => state.gyms[0].id)}`, 'aria-pressed'); await p.click('#tag-gym-home');
+  guTag.back = await p.evaluate(a => [JSON.stringify(state.sessions) === a.raw, targetFor({ ex:a.SM, sets:3, lo:8, hi:12 }, __G.ctx).w], guIds); guTag.home = await p.textContent('#gt-2');
+  ok(guTag.hotel === 0 && /At another gym/.test(guTag.before) && /At Vegas/.test(guTag.after) && guTag.closed === 0 && guTag.moved.join() === 'Vegas,140,1' && guTag.pressed === 'true' && guTag.back[0] && guTag.back[1] === 160 && /At another gym/.test(guTag.home), 'gym screens: History moves a workout to a gym and back, updating the page', JSON.stringify(guTag));
+  // the exercise page: a starting resistance per gym, and a note for what the chart leaves out
+  const guEx = {}; await p.evaluate(() => { const { SM, mk, set } = __G, g = state.gyms[0].id; addGym('Reno'); set([mk('a', 3, SM, [[140,10]]), mk('b', 2, SM, [[145,10]]), mk('v', 1, SM, [[160,9]], { gym:g })]); state.base = {}; exPage = SM; render(); });
+  const guFields = () => p.$$eval('input[data-base]', e => e.map(x => (x.dataset.gym ? gymName(x.dataset.gym) : 'Home') + '=' + x.value).join());
+  guEx.f0 = await guFields(); await p.fill('#xp-base', '45'); await p.fill(`#xp-base-${await p.evaluate(() => state.gyms[0].id)}`, '0');
+  guEx.saved = await p.evaluate(() => { const { SM } = __G; render(); return [baseOf(exById(SM), null), baseKnown(exById(SM), state.gyms[0].id), baseOf(exById(SM), state.gyms[0].id), baseKnown(exById(SM), state.gyms[1].id)]; });
+  guEx.f1 = await guFields(); guEx.note = await p.textContent('#skipNote');
+  await p.evaluate(() => { startSession(null, undefined, state.gyms[1].id); exPage = __G.SM; render(); }); guEx.there = await guFields(); guEx.head = await p.textContent('#xpGym');
+  await p.evaluate(() => { state.active = null; exPage = __G.BB; render(); }); guEx.free = await guFields();
+  ok(guEx.f0 === 'Home=,Vegas=' && guEx.f1 === 'Home=45,Vegas=0' && guEx.saved.join() === '45,true,0,false' && guEx.there === 'Home=45,Vegas=0,Reno=' && /Reno/.test(guEx.head) && guEx.free === 'Home=' && guEx.note === '1 workout at other gyms not shown.', 'gym screens: starting resistance per gym, only for machines done there', JSON.stringify(guEx));
+  // finishing at another gym: the summary names it
+  await guDay(); await p.click('#start-0'); await p.click('#rd-gym-new'); await p.fill('#rd-gym-name', 'Vegas'); await p.click('#rdStart');
+  await p.evaluate(() => { state.active.items.forEach(it => it.sets.forEach(q => { q.w = '100'; q.r = '10'; q.done = true; })); finishSession(); });
+  const guSum = await p.textContent('#sumGym'); await p.click('#closeSummary'); await p.click('#tab-history'); const guRow = await p.textContent('#gt-1');
+  ok(/At Vegas/.test(guSum) && /At Vegas/.test(guRow), 'gym screens: the summary and History name the other gym', JSON.stringify([guSum, guRow]));
+  await p.evaluate(() => { __G.reset(); ready = null; exPage = null; tagAt = null; state.tab = 'train'; render(); });
   ok(errs.length === 0, 'no page errors', errs.join('\n'));
   // damaged saved data: rescue screen, and the stored data is not overwritten
   for (const [name, raw] of [['unreadable', '{"v":1,"units":"lb","days":[],"sessions":[{"id":"a"'], ['wrong-typed', JSON.stringify({ v:1, units:'lb', days:[], sessions:[{ id:'s', dayId:'d', start:1, end:2, items:[] }], body:'oops', goals:5 })]]){

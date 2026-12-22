@@ -159,3 +159,18 @@ gym. Exercises in both groups: free weights always count.
 | `plogSave` | Photo log | Saved as home. `setSessionGym` can move it |
 | `startSession`, `finishSession`, `tryFinish` | `.away` and the new `.gym` | Gym set at start and saved at the finish. Feedback, build sets and checks run as at home |
 | `saveHist`, `histPain`, `delSess` | One workout | No change |
+
+## Chat 2: built (screens)
+No engine logic changed, and no engine bug found. The only engine-side line added is in `startSession`: it resets the
+empty-workout "Where?" pick.
+- Code: the block after `prsOf` ("Other gyms: the screens": `whereRow`, `startWhere`, `gymTagRow`, `moveSession`,
+  `baseFields`, `skipNote`), the `gym*` cases in the click handler, and the `gyms screens` tests (`gu*`) in tests/run.js.
+- Typing a new gym's name and tapping Start without "Add" still starts there.
+- During a trip, the first chip for an empty or saved start reads "✈️ Trip", since that start is a travel workout.
+
+### For chat 3
+- Start row: only the 3 last-used gyms get a chip, and with 2 or more gyms "+ Other gym" is a sideways swipe away (the
+  row is one line, as asked).
+- A gym can't be renamed or deleted, so a typo stays. It costs nothing but a chip.
+- A gym added at a start that is then abandoned is kept.
+
