@@ -3645,7 +3645,7 @@ function startNextBlock(){
 // ---------- Claude: ask the coach, plan the next block, log from a photo ----------
 // Optional. The person's own Claude API key lives only on this phone, in its own storage slot, so it never goes into a
 // backup. The official SDK is a local file, loaded the first time Claude is asked something.
-const AI_MODEL = "claude-opus-5-5", SDK_URL = "./vendor/anthropic-sdk-0.131.0.js", AI_KEY = "iron-log-claude-key";
+const AI_MODEL = "claude-opus-5-6", SDK_URL = "./vendor/anthropic-sdk-0.131.0.js", AI_KEY = "iron-log-claude-key";
 let aiKey = (() => { try{ return localStorage.getItem(AI_KEY) || ""; }catch(e){ return ""; } })();
 let aiStatus = null, aiDraft = null, coach = null, plog = null, sdkP = null, libMemo = null;
 function saveAiKey(k){ aiKey = k; try{ if (k) localStorage.setItem(AI_KEY, k); else localStorage.removeItem(AI_KEY); }catch(e){} }

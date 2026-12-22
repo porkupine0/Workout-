@@ -1,5 +1,5 @@
 # Iron Log
-Phone-first workout tracker. One file, index.html (~550 KB). Never read it whole: grep -n the function, read ~40 lines.
+Phone-first workout tracker. One file, index.html (~590 KB). Never read it whole: grep -n the function, read ~40 lines.
 Load the iron-log-codebase skill for the section map. ROADMAP.md says what's built and what's deferred.
 
 ## Commands
@@ -24,6 +24,7 @@ Load the iron-log-codebase skill for the section map. ROADMAP.md says what's bui
 - Heavy dumbbell lifts become one-arm stand-ins on hotel days. To test the cap branch, build the plan item directly with from:ex.
 
 ## How we work
-- Advisor on the plan and again before shipping.
+- Advisor on the plan and again before shipping for progression or targets logic, and for anything that touches saved history.
+  Small fixes (wording, layout, one-line bugs) skip the advisor: the tests are enough.
 - Research is from search summaries unless a paper was actually opened. Say which.
 - Some journal hosts are blocked from the cloud container.
