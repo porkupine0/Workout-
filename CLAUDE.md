@@ -13,6 +13,7 @@ Load the iron-log-codebase skill for the section map. ROADMAP.md says what's bui
 
 ## Rules that must hold
 - Hotel (away) sessions never feed home targets, last time, stalls, PRs or block records.
+- Other-gym sessions (`session.gym`) never feed home load comparisons for gym-dependent lifts (`gymDep`), but count as workouts.
 - A set with set.tp (tempo) is read only by lastTempo.
 - New state fields are optional, defaulted in migrate(), cleaned in cleanState().
 - Never change the save format in a way that could lose history.

@@ -676,6 +676,89 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
     await restoreFrom(bk, 'body'); const rt = { arm:(blog()['2026-01-05'] || {}).arm, extra:(photos()[0] || {}).extra && photos()[0].extra.length, setup:!!(photos()[0] || {}).a && !!photos()[0].a.setup, prep:!!(state.body.prep && state.body.prep.front) };
     state.body.photos = []; state.body.prep = {}; state.body.log = {}; return { hipGone, t1:+t1.toFixed(3), t4:+t4.toFixed(3), stale, h511, rt }; });
   ok(nx.hipGone && nx.t4 < nx.t1 && nx.stale === '' && nx.h511 === null && nx.rt.arm === 15.5 && nx.rt.extra === 1 && nx.rt.setup && nx.rt.prep, 'photo per-reading warnings, shot-count threshold, stale fits, height range, backup round trip', JSON.stringify(nx));
+  // ---- other gyms: a machine lift's numbers stay at their own gym; free weights and the workout itself count everywhere ----
+  await p.evaluate(() => { const W = 7*864e5, F = n => { const x = lib().find(e => e.n === n); if (!x) throw new Error('no exercise ' + n); return x; }, S = (w, r, x) => ({ w:String(w), r:String(r), done:true, ...(x || {}) });
+    const mk = (id, ago, ex, sets, x) => ({ id, dayId:'d1', dayName:'Day', start:Date.now() - ago*W - 3600e3, end:Date.now() - ago*W, items:[{ ex, sets:sets.map(q => S(...q)) }], ...(x || {}) });
+    const ctx = { dayId:'d1', week:3, weeks:5, intro:false, rir:[1,2] };
+    window.__G = { W, F, S, mk, ctx, SM:F('Smith Machine Bench Press').id, BB:F('Barbell Bench Press').id,
+      set:L => { state.sessions = L; expoCache.key = ''; }, tgt:(ex, c, t) => targetFor({ ex, sets:3, lo:8, hi:12, ...(t || {}) }, { ...ctx, ...(c || {}) }),
+      reset:() => { state.active = null; state.trips = []; state.sessions = []; state.base = {}; state.gyms = []; state.light = null; state.calib = []; state.days = []; summary = null; expoCache.key = ''; } }; __G.reset(); });
+  const gyDep = await p.evaluate(() => { const { F } = __G, d = n => gymDep(F(n)); return { yes:['Smith Machine Bench Press','Wide-Grip Lat Pulldown','T-Bar Row','Assisted Pull-Up'].map(d), no:['Barbell Bench Press','Dumbbell Bench Press','Hammer Curl','Back Squat','Pull-Up'].map(d) }; });
+  ok(gyDep.yes.every(Boolean) && !gyDep.no.some(Boolean), 'gyms: machines, cables and Smith are per gym; free weights (Hammer Curl too) are not', JSON.stringify(gyDep));
+  const gyHome = await p.evaluate(() => { const { SM, BB, mk, set, tgt, reset } = __G, out = {}, g = addGym('Vegas');
+    const look = ex => JSON.stringify({ t:(({ kind, w, ws, reps, flag }) => ({ kind, w, ws, reps, flag }))(tgt(ex)), last:lastPerf(ex).at, n:prHistory(ex, null, false).n, pr:sessionPRs([{ ex, sets:[__G.S(150, 9)] }], undefined, false).prk, imp:exposures(ex).map(h => h.improved), e1:homeE1(exById(ex)), rec:repRecords(exById(ex)) });
+    const home = ex => [mk('a', 4, ex, [[140,10],[140,9],[140,8]]), mk('b', 3, ex, [[140,10],[140,9],[140,8]]), mk('c', 2, ex, [[140,10],[140,9],[140,8]])];
+    for (const [k, ex] of [['sm', SM], ['bb', BB]]){ const hm = home(ex); set(hm); const was = look(ex); set(hm.concat(mk('v', 1, ex, [[160,9],[160,8],[160,8]], { gym:g }))); out[k] = { same:look(ex) === was, last:lastPerf(ex).at === state.sessions[3].end, w:tgt(ex).w }; }
+    // it's still a workout: block, streak and volume
+    set(home(SM).concat(mk('v', 1, SM, [[160,9],[160,8],[160,8]], { gym:g }))); state.block = { id:'k', n:1, start:Date.now() - 5*__G.W, weeks:6, intro:false, scheme:0 };
+    const A = analyzeBlock(), r = A.ex.find(q => q.id === SM); out.blk = { S:blockSessions(state.block).length, n:r.n, to:r.to, sets:A.mus.Chest.direct };
+    set([mk('v', 1, SM, [[160,9]], { gym:g })]); const A2 = analyzeBlock(); out.only = { ex:A2.ex.length, sets:A2.mus.Chest.direct };
+    // four flat home workouts are a stall whether or not one elsewhere went up in between
+    const flat = home(SM).concat(mk('d', 1, SM, [[140,10],[140,9],[140,8]])); set(flat); const f0 = tgt(SM).flag; set(flat.concat(mk('v', .5, SM, [[200,10],[200,10],[200,10]], { gym:g }))); out.stall = [f0, tgt(SM).flag];
+    reset(); return out; });
+  ok(gyHome.sm.same && !gyHome.sm.last && gyHome.sm.w === 140, 'gyms: a Smith bench elsewhere leaves the home target, last time, PRs, stalls and records alone', JSON.stringify(gyHome.sm));
+  ok(!gyHome.bb.same && gyHome.bb.last && gyHome.bb.w === 160, 'gyms: a barbell bench elsewhere counts at home', JSON.stringify(gyHome.bb));
+  ok(gyHome.blk.S === 4 && gyHome.blk.n === 3 && /140/.test(gyHome.blk.to) && gyHome.blk.sets === 12 && gyHome.only.ex === 0 && gyHome.only.sets === 1, 'gyms: the workout counts for the block and weekly sets, its machine loads do not', JSON.stringify(gyHome));
+  ok(gyHome.stall[0] === 'reset' && gyHome.stall[1] === 'reset', 'gyms: a big day elsewhere does not hide a home stall', JSON.stringify(gyHome.stall));
+  // at the other gym: that gym's last time and target; a machine that's new there gets no weight; free weights use home
+  const gyBack = await p.evaluate(() => { const { SM, BB, mk, reset } = __G, out = {}, g = addGym('Vegas'), g2 = addGym('Reno'), day = { id:'d1', name:'Day', items:[{ ex:SM, sets:3, lo:8, hi:12 }, { ex:BB, sets:3, lo:8, hi:12 }] };
+    out.same = addGym(' vegas ') === g; state.days = [day]; state.block = { id:'k', n:1, start:Date.now() - 20*864e5, weeks:5, intro:false, scheme:0 };
+    state.base = { [SM]:45 }; setBase(SM, 20, g);
+    state.sessions = [mk('v', 2, SM, [[160,9],[160,8],[160,8]], { gym:g }), mk('h', 1, SM, [[140,10],[140,9],[140,8]])]; state.sessions[1].items.push(mk('x', 1, BB, [[185,10],[185,9],[185,8]]).items[0]); expoCache.key = '';
+    const go = gym => { startSession(day, undefined, gym); const a = state.active, r = { gym:a.gym || null, w:a.items[0].target.w, kind:a.items[0].target.kind, why:a.items[0].target.why, reps:a.items[0].sets.map(q => q.w + 'x' + q.r).join(), lo:a.items[0].lo, bb:a.items[1].target.w, last:(lastPerf(SM) || {}).at, base:baseOf(exById(SM)), known:baseKnown(exById(SM)), line:targetLine(a.items[0], exById(SM)) }; return r; };
+    out.g = go(g); out.vAt = state.sessions[0].end; state.active = null; out.g2 = go(g2); state.active = null; out.home = go(null); out.hAt = state.sessions[1].end; state.active = null; out.bad = go('nope').gym; state.active = null;
+    // finishing keeps the tag, and the first time on a machine at a gym can't be a PR
+    go(g2); state.active.items[0].sets.forEach(q => { q.w = '200'; q.r = '10'; q.done = true; }); state.active.items.length = 1; finishSession(); const L = state.sessions[state.sessions.length - 1]; out.saved = { gym:L.gym === g2, prs:L.prs.length, recent:recentGyms().map(q => q.name).join() };
+    // on a trip, a picked gym makes it a regular workout there, not a hotel one
+    state.trips = [{ id:'t', from:dkey(Date.now()), to:dkey(Date.now()), kit:{ ...KIT_DEF }, plan:[] }]; startSession(null, undefined, g); out.trip = [!!state.active.away, state.active.gym === g]; state.active = null; startSession(null); out.tripHotel = [!!state.active.away, state.active.gym === undefined];
+    reset(); return out; });
+  ok(gyBack.g.gym && gyBack.g.w === 160 && gyBack.g.last === gyBack.vAt && gyBack.g.base === 20 && gyBack.g.bb === 185 && gyBack.same, 'gyms: back at the same gym, last time and the target are from there, with its starting resistance', JSON.stringify(gyBack.g));
+  ok(gyBack.g2.kind === 'new' && gyBack.g2.w === '' && gyBack.g2.last === undefined && gyBack.g2.base === 0 && !gyBack.g2.known && /^New machine: pick a weight you can do for 8–12 reps with \d–\d left/.test(gyBack.g2.why) && gyBack.g2.reps === 'x,x,x' && gyBack.g2.bb === 185 && !/undefined/.test(gyBack.g2.line), 'gyms: a new machine there has no target weight and no home starting resistance; free weights keep theirs', JSON.stringify(gyBack.g2));
+  ok(gyBack.home.gym === null && gyBack.home.w === 140 && gyBack.home.last === gyBack.hAt && gyBack.home.base === 45 && gyBack.bad === null, 'gyms: a home start reads home, and an unknown gym is home', JSON.stringify([gyBack.home, gyBack.bad]));
+  ok(gyBack.saved.gym && gyBack.saved.prs === 0 && gyBack.saved.recent === 'Reno,Vegas' && !gyBack.trip[0] && gyBack.trip[1] && gyBack.tripHotel[0] && gyBack.tripHotel[1], 'gyms: the tag is saved, a first time there is no PR, and a picked gym beats an ongoing trip', JSON.stringify([gyBack.saved, gyBack.trip, gyBack.tripHotel]));
+  // moving a past workout: home reads as if it never happened, and moving it back restores everything exactly
+  const gyTag = await p.evaluate(() => { const { SM, BB, mk, set, tgt, reset } = __G, out = {}, g = addGym('Vegas');
+    const H = [mk('a', 3, SM, [[140,10],[140,9],[140,8]]), mk('b', 2, SM, [[140,11],[140,10],[140,9]])], v = mk('v', 1, SM, [[160,9],[160,8],[160,8]], { prs:[SM, BB], prk:{ [SM]:['Weight PR: 160 lb'], [BB]:['Rep PR: 1'] } }); v.items.push(mk('x', 1, BB, [[185,10]]).items[0]);
+    const read = () => JSON.stringify([tgt(SM), tgt(BB), lastPerf(SM), exposures(SM), prHistory(SM, null, false), exHistory(SM).spark]);
+    set(H); const clean = JSON.stringify(exposures(SM)); set(H.concat(v)); const t0 = read(), raw = JSON.stringify(state.sessions); out.t0 = tgt(SM).w;
+    out.ok = setSessionGym('v', g); out.t1 = tgt(SM).w; out.clean = JSON.stringify(exposures(SM)) === clean; out.moved = prsOf(v); cleanState(state); out.keep = v.gym === g && v.gym0 === ''; out.gyms = state.gyms.length;
+    out.back = setSessionGym('v', null) && read() === t0 && JSON.stringify(state.sessions) === raw; out.prs = prsOf(v).prs.length;
+    out.no = [setSessionGym('v', 'nope'), setSessionGym('zz', g)]; v.away = { trip:'x', date:'2026-01-01' }; out.hotel = setSessionGym('v', g); reset(); return { ...out, SM, BB }; });
+  ok(gyTag.ok && gyTag.t0 === 160 && gyTag.t1 === 140 && gyTag.clean && gyTag.back, 'gyms: tagging a past workout takes it out of home, untagging restores the same targets and data', JSON.stringify(gyTag));
+  ok(gyTag.keep && gyTag.moved.prs.join() === gyTag.BB && gyTag.prs === 2 && !gyTag.no[0] && !gyTag.no[1] && !gyTag.hotel, 'gyms: a moved workout re-measures its machine PRs only; unknown gyms and hotel workouts are refused', JSON.stringify(gyTag));
+  // the date still counts: no layoff cut or hold at home after training the lift elsewhere, or there after training at home
+  const gyGap = await p.evaluate(() => { const { SM, mk, set, tgt, reset } = __G, out = {}, g = addGym('Vegas'), top = [[140,12],[140,10],[140,9]], v = (id, ago, x) => mk(id, ago, SM, [[160,9],[160,8],[160,8]], x), pick = t => ({ kind:t.kind, w:t.w, why:t.why });
+    set([mk('a', 7, SM, top)]); out.off7 = pick(tgt(SM)); set([mk('a', 7, SM, top), v('v', 1, { gym:g })]); out.on7 = pick(tgt(SM)); set([mk('a', 4, SM, top)]); out.off4 = pick(tgt(SM)); set([mk('a', 4, SM, top), v('v', 1, { gym:g })]); out.on4 = pick(tgt(SM));
+    set([v('v', 8, { gym:g }), mk('a', 1, SM, top)]); out.there = atGym(g, () => pick(tgt(SM))); set([mk('a', 7, SM, top), v('v', 1, { away:{ trip:'x', date:'2026-01-01' } })]); out.hotel = tgt(SM).kind; reset(); return out; });
+  ok(gyGap.off7.kind === 'down' && gyGap.on7.kind === 'up' && gyGap.on7.w > 140 && gyGap.off4.kind === 'same' && gyGap.on4.kind === 'up' && gyGap.there.w === 160 && gyGap.there.kind === 'same' && gyGap.hotel === 'down' && /last time here/.test(gyGap.on7.why), 'gyms: training the lift elsewhere is not a layoff (hotel days still are)', JSON.stringify(gyGap));
+  // saved data: cleaning, export and restore, merge, unit switch
+  const gyData = await p.evaluate(async () => { const { SM, mk, set, tgt, reset } = __G, out = {}, g = addGym("Vegas"); setBase(SM, 20, g); state.days = [{ id:'d1', name:'Day', items:[] }];
+    const ses = [mk('a', 2, SM, [[140,10]]), mk('v', 1, SM, [[160,9]], { gym:g, gym0:'' })]; set(ses);
+    const file = JSON.stringify({ app:'iron-log', v:2, data:{ ...state, timer:null } }); reset(); await restoreFrom(file, 'history'); out.rt = { gym:state.sessions[1].gym === g, gym0:state.sessions[1].gym0, name:gymById(g).name, base:gymById(g).base[SM], w:tgt(SM).w };
+    // merging into a phone that has the same gym under another id
+    const mine = state.gyms[0]; mine.id = 'mine'; mine.base = {}; state.sessions = [mk('z', 3, SM, [[150,9]], { gym:'mine' })]; await restoreFrom(file, 'history', true); out.mg = { n:state.gyms.length, gyms:state.sessions.map(x => x.gym || '-').join(), base:state.gyms[0].base[SM] };
+    convertUnits('kg'); state.units = 'kg'; out.kg = state.gyms[0].base[SM]; convertUnits('lb'); state.units = 'lb'; out.lb = state.gyms[0].base[SM];
+    const bad = { days:[], gyms:[{ id:'g1', name:'<b>A', base:{ x:'5', y:-1, z:'no' } }, { id:'g1', name:'dup' }, { id:'a b' }, 7, null], sessions:[{ items:[], gym:'gone' }, { items:[], gym:{} }, { items:[], gym:'g1', away:{ trip:'t' } }, { items:[], gym:'g1', gym0:'g1' }], active:{ items:[], gym:'g1' } }; cleanState(bad); cleanState(bad);
+    out.bad = { gyms:bad.gyms.map(q => q.id + ':' + q.name + ':' + JSON.stringify(q.base)).join('|'), s:bad.sessions.map(q => (q.gym || '-') + ('gym0' in q ? '!' : '')).join(), act:bad.active.gym };
+    const old = { days:[], sessions:[{ items:[] }] }; cleanState(old); out.old = !('gyms' in old) && !('gym' in old.sessions[0]); delete state.gyms; migrate(); out.def = state.gyms.length === 1 && state.gyms[0].id === 'mine';
+    reset(); state.tab = 'train'; return out; });
+  ok(gyData.rt.gym && gyData.rt.gym0 === '' && gyData.rt.name === 'Vegas' && gyData.rt.base === 20 && gyData.rt.w === 140 && gyData.old && gyData.def, 'gyms: the tag, the gym and its starting resistance survive export and restore', JSON.stringify(gyData));
+  ok(gyData.mg.n === 1 && gyData.mg.gyms === 'mine,-,mine' && gyData.mg.base === 20 && gyData.kg > 8 && gyData.kg < 10 && gyData.lb === 20, 'gyms: a merge joins the same gym by name, and units convert losslessly', JSON.stringify(gyData));
+  ok(gyData.bad.gyms === 'g1:bA:{"x":5}|gone:Other gym:{}' && gyData.bad.s === 'gone,-,-,g1' && gyData.bad.act === 'g1', 'gyms: bad gym data is cleaned, and a missing gym keeps the workout away from home', JSON.stringify(gyData.bad));
+  // the 1RM chart: no hotel, no other gym's machine, starting resistance added; free weights from other gyms stay
+  const gyEx = await p.evaluate(() => { const { SM, BB, mk, set, reset } = __G, out = {}, g = addGym('Vegas'), aw = { away:{ trip:'x', date:'2026-01-01' } }; state.base = { [SM]:45 }; setBase(SM, 20, g);
+    set([mk('a', 4, SM, [[140,10]]), mk('h', 3, SM, [[60,12]], aw), mk('v', 2, SM, [[160,9]], { gym:g }), mk('b', 1, SM, [[145,10]])]);
+    const E = exHistory(SM); out.at = E.pts.map(q => q.sets[0].w).join(); out.best = E.pts[0].best === e1rm(185, 10); out.skip = E.skipped.map(q => q.away ? 'hotel' : q.gym === g ? 'gym' : '?').join(); out.there = exHistory(SM, g).pts.map(q => q.best === e1rm(180, 9)).join();
+    set([mk('a', 3, BB, [[140,10]]), mk('h', 2, BB, [[60,12]], aw), mk('v', 1, BB, [[160,9]], { gym:g })]); out.bb = exHistory(BB).pts.map(q => q.sets[0].w).join();
+    // a lift only done elsewhere: every page still opens, with no empty record row
+    set([mk('h', 2, SM, [[60,12]], aw), mk('v', 1, SM, [[160,9]], { gym:g })]); progressEx = null; const html = progressView(); exPage = SM; const pg = exPageView(); exPage = null; out.pages = !/Infinity|undefined|NaN/.test(html + pg + historyView()) && html.includes(EX_ELSEWHERE) && /at another gym \(Vegas/.test(historyText(3)); reset(); return out; });
+  ok(gyEx.at === '140,145' && gyEx.best && gyEx.skip === 'hotel,gym' && gyEx.there === 'true' && gyEx.bb === '140,160', 'the 1RM chart leaves out hotel and other-gym machine workouts and adds the starting resistance', JSON.stringify(gyEx));
+  ok(gyEx.pages, 'gyms: a lift only done elsewhere shows no broken records', JSON.stringify(gyEx));
+  // muscle feedback after a workout elsewhere is judged against that gym, and a new machine is no proof of "no progress"
+  const gyFb = await p.evaluate(() => { const { SM, mk, set, reset } = __G, g = addGym('Vegas'), fb = { fb:{ m:{ Chest:{ sore:0 } }, x:{} } }, out = {}; state.block = { id:'k', n:1, start:Date.now() - 6*__G.W, weeks:6, intro:false, scheme:0 };
+    const flat = [[140,10],[140,9],[140,8]]; set([mk('a', 3, SM, flat, fb), mk('b', 2, SM, flat, fb)]); out.home = muscleCall('Chest').call; out.fromGym = atGym(g, () => muscleCall('Chest').call);
+    set([mk('a', 3, SM, flat, fb), mk('b', 2, SM, flat, fb), mk('v', 1, SM, [[100,10]], { gym:g, ...fb })]); out.blind = muscleCall('Chest').call; reset(); return out; });
+  ok(gyFb.home === 'more' && gyFb.fromGym === 'more' && gyFb.blind === 'hold', 'gyms: muscle feedback compares each workout within its own gym', JSON.stringify(gyFb));
   ok(errs.length === 0, 'no page errors', errs.join('\n'));
   // damaged saved data: rescue screen, and the stored data is not overwritten
   for (const [name, raw] of [['unreadable', '{"v":1,"units":"lb","days":[],"sessions":[{"id":"a"'], ['wrong-typed', JSON.stringify({ v:1, units:'lb', days:[], sessions:[{ id:'s', dayId:'d', start:1, end:2, items:[] }], body:'oops', goals:5 })]]){

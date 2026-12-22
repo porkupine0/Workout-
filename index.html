@@ -572,10 +572,68 @@ const isUni = ex => state.uni[ex.id] != null ? state.uni[ex.id] : labelOf(ex).un
 const SIDE = { L:"Left", R:"Right" };
 // Starting resistance: what a machine adds before any plates (a leg press sled, a hack squat carriage, a Smith bar). You log
 // plates as usual; the app adds this whenever it does math with the load (jumps, back-offs, estimated 1RM, records).
-const baseOf = ex => (ex && state.base && +state.base[ex.id]) || 0;
+// Each gym's machines have their own: an other gym's unknown starting resistance is 0, never the home value.
+const baseMap = (ex, g) => g && gymDep(ex) ? (gymById(g) || {}).base : state.base;
+const baseOf = (ex, g = ctxGym()) => { const B = ex && baseMap(ex, g); return (B && +B[ex.id]) || 0; };
+const baseKnown = (ex, g = ctxGym()) => own(baseMap(ex, g) || {}, ex.id);
+function setBase(exId, v, g = ctxGym()){   // v null clears it
+  const ex = exById(exId), gy = g && gymDep(ex) ? gymById(g) : null; if (g && gymDep(ex) && !gy) return false;
+  const B = gy ? gy.base || (gy.base = {}) : state.base || (state.base = {});
+  if (v == null) delete B[exId]; else if (isFinite(v) && v >= 0 && v < 1000) B[exId] = +v; else return false;
+  save(); return true;
+}
 const effW = (ex, w) => { const v = num(w) || 0, b = baseOf(ex); return v || b ? v + b : 0; };
 const BASE_LIKELY = /Hack|Leg Press|Pendulum|Belt Squat|V-Squat|Hammer|Plate|Iso-Lateral|T-Bar|Machine Hip Thrust|Incline Machine|Machine (Chest|Shoulder) Press|Landmine/;
 const baseLikely = ex => ex.e === "SM" || ex.e === "PL" || BASE_LIKELY.test(ex.n);
+// ---- Other gyms ----
+// A workout at another gym (session.gym, an id in state.gyms; absent = home) is a normal workout: rotation, block weeks,
+// streak and volume count it. But the same weight on another gym's machine isn't the same load, so a gym-dependent lift's
+// numbers (targets, last time, stalls, PRs, 1RM) are only ever compared with workouts at the same gym. Free weights and
+// bodyweight compare everywhere.
+const GYM_DEP = new Set(["MA","SM","CA","PL"]), GYM_FREE = new Set(["DB","KB","EZ","TB","BW","BA"]);   // GYM_FREE: baseLikely also matches names like "Hammer Curl"
+const gymDep = ex => GYM_DEP.has(ex.e) || (!GYM_FREE.has(ex.e) && baseLikely(ex));
+const gymById = id => (Array.isArray(state.gyms) && state.gyms.find(g => g.id === id)) || null;
+const gymOf = s => (s && !s.away && s.gym) || null;   // null = home; a hotel workout has its own rules
+// the gym whose numbers count right now: the workout in progress, unless atGym() says otherwise
+let gymScope;
+const ctxGym = () => gymScope !== undefined ? gymScope : gymOf(state.active);
+function atGym(g, fn){ const was = gymScope; gymScope = g || null; try{ return fn(); } finally{ gymScope = was; } }
+// do this workout's numbers on this lift count at gym g?
+const sameGym = (s, ex, g = ctxGym()) => !gymDep(ex) || gymOf(s) === g;
+// adds a gym, or finds the one already called that; returns its id (null for an empty name)
+function addGym(name){
+  const n = cleanName(name, 40); if (!n) return null;
+  if (!Array.isArray(state.gyms)) state.gyms = [];
+  const have = state.gyms.find(g => g.name.toLowerCase() === n.toLowerCase()); if (have) return have.id;
+  const g = { id:uid(), name:n, base:{} }; state.gyms.push(g); save(); return g.id;
+}
+// other gyms, the one you trained at last first
+function recentGyms(){
+  const at = {}; state.sessions.forEach(s => { const g = gymOf(s); if (g) at[g] = Math.max(at[g] || 0, s.end); });
+  return [...(state.gyms || [])].reverse().sort((a, b) => (at[b.id] || 0) - (at[a.id] || 0));
+}
+// Moves a saved workout to another gym, or back home (gymId null). Only the tag changes: targets, stalls and records are
+// worked out from history, so they follow, and moving it back restores everything exactly. gym0 remembers which gym the
+// saved PRs were worked out at ("" = home), for prsOf. Hotel workouts can't be moved.
+function setSessionGym(sessionId, gymId){
+  const s = state.sessions.find(x => x.id === sessionId), to = gymId || null;
+  if (!s || s.away || (to && !gymById(to))) return false;
+  const from = gymOf(s); if (from === to) return true;
+  const first = "gym0" in s ? s.gym0 || null : from;
+  if (to) s.gym = to; else delete s.gym;
+  if (to === first) delete s.gym0; else s.gym0 = first || "";
+  if (summary && summary.id === s.id){ ["gym","gym0"].forEach(k => { if (k in s) summary[k] = s[k]; else delete summary[k]; }); }
+  save(); return true;
+}
+// A workout's PRs. They're saved when it's finished and stay as they were; if it was moved to another gym since, its
+// gym-dependent lifts are measured again, against that gym's earlier workouts.
+function prsOf(s){
+  const kept = { prs:s.prs || [], prk:s.prk || null };
+  if (!("gym0" in s)) return kept;
+  const re = sessionPRs(s.items.filter(it => gymDep(exById(it.ex))), s.end, !!s.away, gymOf(s)), prs = [], prk = {};
+  [...new Set(s.items.map(it => it.ex))].forEach(id => { const src = gymDep(exById(id)) ? re : kept; if (src.prs.includes(id)){ prs.push(id); prk[id] = (src.prk || {})[id] || []; } });
+  return { prs, prk };
+}
 // the side you led with the last time you did this exercise
 function lastFirst(exId){ for (let i = state.sessions.length - 1; i >= 0; i--){ const it = state.sessions[i].items.find(q => q.ex === exId && q.first); if (it) return { side:it.first, at:state.sessions[i].end }; } return null; }
 // left/right gap over your last 3 workouts that logged both sides: which side is weaker and by how much
@@ -738,6 +796,7 @@ function convertUnits(to){
   const item = (it, p) => { (it.sets || []).forEach((q, k) => cv(q, "w", `${p}.${k}`, .5)); if (it.target){ cv(it.target, "w", p + ".t", .5); if (Array.isArray(it.target.ws)) it.target.ws.forEach((_, k) => cv(it.target.ws, k, `${p}.ws${k}`, .5)); if (it.target.from != null) cv(it.target, "from", p + ".f", .5); } if (it.back && it.back.w !== "") cv(it.back, "w", p + ".b", .5); };
   state.sessions.forEach(x => x.items.forEach((it, i) => item(it, `s.${x.id}.${i}`))); if (state.active) state.active.items.forEach((it, i) => item(it, `a.${state.active.id}.${i}`));
   ["base","steps"].forEach(k => Object.keys(state[k] || {}).forEach(id => cv(state[k], id, `${k}.${id}`, .25)));
+  (state.gyms || []).forEach(g => Object.keys(g.base || {}).forEach(id => cv(g.base, id, `gym.${g.id}.${id}`, .25)));
   (state.trips || []).forEach(tr => { if (tr.kit) cv(tr.kit, "db", `trip.${tr.id}`, .5); }); if (tripDraft && tripDraft.kit) cv(tripDraft.kit, "db", "trip.draft", .5);
   Object.entries((state.body && state.body.log) || {}).forEach(([d, e]) => { cv(e, "w", "bw." + d, .1); cv(e, "waist", "wa." + d, .1, to === "kg" ? 2.54 : 1 / 2.54);
     TAPE.forEach(([f]) => cv(e, f, `tp.${f}.${d}`, .1, to === "kg" ? 2.54 : 1 / 2.54)); });
@@ -765,6 +824,7 @@ function migrate(){
   if (!state.rate) state.rate = {};
   if (!state.uni) state.uni = {};
   if (!state.base) state.base = {};
+  if (!Array.isArray(state.gyms)) state.gyms = [];
   if (!Array.isArray(state.saved)) state.saved = [];
   state.saved = state.saved.filter(t => t && typeof t === "object" && Array.isArray(t.items));
   if (!state.aiPlan) state.aiPlan = { depth:"standard", research:false };
@@ -800,6 +860,18 @@ function stripDeep(o, depth = 0){
   return o;
 }
 const numOr = (v, d) => { const n = +v; return isFinite(n) ? n : d; };
+// Other gyms: ids are plain, names are clean and starting resistances are numbers. A workout tagged with a gym that's
+// missing from the list keeps its tag (the gym comes back as "Other gym"): dropping it would feed those numbers to home.
+function gymFix(st){
+  const okId = v => typeof v === "string" && /^[\w-]{1,40}$/.test(v), seen = new Set();
+  if ("gyms" in st) st.gyms = (Array.isArray(st.gyms) ? st.gyms : []).filter(g => g && typeof g === "object" && okId(g.id) && !seen.has(g.id) && seen.add(g.id)).map(g => {
+    const base = {}; if (g.base && typeof g.base === "object" && !Array.isArray(g.base)) Object.entries(g.base).forEach(([k, v]) => { const n = v === "" || v == null ? NaN : +v; if (n >= 0 && n < 1000) base[k] = n; });
+    return { ...g, name:cleanName(g.name, 40) || "Other gym", base }; });
+  [...(Array.isArray(st.sessions) ? st.sessions : []), st.active].forEach(x => { if (!x || typeof x !== "object") return;
+    if ("gym" in x && (x.away || !okId(x.gym))) delete x.gym;
+    if ("gym0" in x && (x.away || (x.gym0 !== "" && !okId(x.gym0)) || x.gym0 === (x.gym || ""))) delete x.gym0;
+    if (x.gym && !seen.has(x.gym)){ seen.add(x.gym); (st.gyms || (st.gyms = [])).push({ id:x.gym, name:"Other gym", base:{} }); } });
+}
 function cleanState(st){
   stripDeep(st);
   if (st.units !== "kg") st.units = "lb";
@@ -819,6 +891,7 @@ function cleanState(st){
   const readyFix = r => { if (r && typeof r === "object" && "fed" in r && !own(READY_PTS.fed, r.fed)) delete r.fed; };
   (st.sessions || []).forEach(x => { if (!x || typeof x !== "object") return; readyFix(x.ready); if ("gas" in x && !own(GAS, x.gas)) delete x.gas; ["light","easy","intro"].forEach(k => { if (k in x && x[k] !== true) delete x[k]; }); });
   if ("dlFix" in st && st.dlFix !== 1) delete st.dlFix;
+  gymFix(st);
   if (st.active && typeof st.active === "object") readyFix(st.active.ready);
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
@@ -892,9 +965,9 @@ function showToast(msg){ say(msg); toast = msg; clearTimeout(toastT); toastT = s
 
 // ---------- history helpers ----------
 function lastPerf(exId){
-  const awayOK = !!(state.active && state.active.away);   // hotel numbers only show as "last time" on another hotel day
+  const awayOK = !!(state.active && state.active.away), ex = exById(exId);   // hotel numbers only show as "last time" on another hotel day
   for (let i = state.sessions.length - 1; i >= 0; i--){
-    if (state.sessions[i].away && !awayOK) continue;
+    if ((state.sessions[i].away && !awayOK) || !sameGym(state.sessions[i], ex)) continue;
     const it = state.sessions[i].items.find(x => x.ex === exId);
     if (it && it.sets.some(s => s.done && s.tag !== "W" && !s.tp)) return { sets: it.sets.filter(s => s.done && !s.tp), work: it.sets.filter(s => s.done && s.tag !== "W" && !s.tp), at: state.sessions[i].end, first: it.first || null };
   }
@@ -915,10 +988,12 @@ function dayScore(ex, ws){
 function dayLabel(ex, ws){ const v = Math.round(dayScore(ex, ws)); return loaded(ex) && !isAssisted(ex) && ws.some(q => num(q.w) > 0) ? `Best day: ${v.toLocaleString()} ${U()}` : `Best day: ${v} reps`; }
 // every working set logged for an exercise before a point in time, plus how many sessions and the best day
 // Records are kept apart: home workouts are measured against home history only, and a hotel workout against earlier
-// hotel workouts, so 3x25 on light hotel dumbbells can't take (or hide) a home record.
-function prHistory(exId, before, away){
+// hotel workouts, so 3x25 on light hotel dumbbells can't take (or hide) a home record. Gym-dependent lifts are also kept
+// per gym (g: null = home, left out = the workout in progress).
+function prHistory(exId, before, away, g = ctxGym()){ return atGym(g, () => prHistoryRaw(exId, before, away)); }
+function prHistoryRaw(exId, before, away){
   const ex = exById(exId), out = { sets:[], n:0, day:0 }, hotel = away != null ? !!away : !!(state.active && state.active.away);
-  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws.filter(q => q.tag !== "D"))); }); });
+  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel || !sameGym(s, ex)) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws.filter(q => q.tag !== "D"))); }); });
   return out;
 }
 // the records a set breaks against the earlier sets in `prior`, biggest first, as labels like "Rep PR: 185×9"
@@ -950,19 +1025,19 @@ function itemPRs(ex, sets, hist){
   return out;
 }
 // most reps at each weight, keeping only weights where you beat everything heavier (or with less assistance)
-function repRecords(ex){
+function repRecords(ex, g = ctxGym()){
   if (ex.t === "time") return "";
   const as = isAssisted(ex), by = {};
-  prHistory(ex.id, null, false).sets.forEach(q => { const w = num(q.w) || 0, r = num(q.r) || 0; if (r && (!by[w] || r > by[w])) by[w] = r; });
+  prHistory(ex.id, null, false, g).sets.forEach(q => { const w = num(q.w) || 0, r = num(q.r) || 0; if (r && (!by[w] || r > by[w])) by[w] = r; });
   const ws = Object.keys(by).map(Number).sort((a, b) => as ? a - b : b - a), rows = []; let most = 0;
   ws.forEach(w => { if (by[w] > most){ rows.push([w, by[w]]); most = by[w]; } });
   if (rows.length < 2 && !(rows.length && rows[0][0])) return "";
   const lab = w => as ? (w ? `${+w.toFixed(1)} assist` : "no assist") : w ? `${loaded(ex) ? "" : "+"}${+w.toFixed(1)} ${U()}` : "Bodyweight";
   return `<div class="eyebrow">Rep records</div><div class="tablewrap"><table class="st"><thead><tr><th>Weight</th><th>Most reps</th></tr></thead><tbody>${rows.map(([w, r]) => `<tr><td>${lab(w)}</td><td>${r}</td></tr>`).join("")}</tbody></table></div>`;
 }
-function sessionPRs(items, before, away){
+function sessionPRs(items, before, away, g = ctxGym()){
   const prs = [], prk = {};
-  items.forEach(it => { const ex = exById(it.ex), l = itemPRs(ex, it.sets, prHistory(it.ex, before, away)); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } });
+  atGym(g, () => items.forEach(it => { const ex = exById(it.ex), l = itemPRs(ex, it.sets, prHistory(it.ex, before, away)); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } }));
   return { prs, prk };
 }
 function volumeOf(sess){ let v = 0; sess.items.forEach(it => { if (exById(it.ex).t === "time") return; it.sets.forEach(s => { if (s.done && s.tag !== "W"){ const w = num(s.w), r = num(s.r); if (w && r) v += w*r; } }); }); return Math.round(v); }
@@ -1097,10 +1172,10 @@ function tempoAdvice(exId){
     else pz = p0 || 2; }
   return { pz, note, last:L };
 }
-// your best estimated 1RM at home on this lift (never from hotel sessions)
+// your best estimated 1RM at home on this lift (never from hotel sessions, or another gym's machine)
 function homeE1(ex){
-  let b = 0; state.sessions.forEach(s => { if (s.away) return; s.items.forEach(it => { if (it.ex !== ex.id) return;
-    it.sets.forEach(q => { if (q.done && q.tag !== "W" && !q.tp){ const v = e1rm((num(q.w) || 0) + baseOf(ex), num(q.r)); if (v) b = Math.max(b, v); } }); }); });
+  let b = 0; state.sessions.forEach(s => { if (s.away || !sameGym(s, ex, null)) return; s.items.forEach(it => { if (it.ex !== ex.id) return;
+    it.sets.forEach(q => { if (q.done && q.tag !== "W" && !q.tp){ const v = e1rm((num(q.w) || 0) + baseOf(ex, null), num(q.r)); if (v) b = Math.max(b, v); } }); }); });
   return b;
 }
 // suggest a tempo (pre-select it) only when your own home numbers say the hotel weight would pass 15 reps at normal tempo
@@ -1204,7 +1279,7 @@ const calDue = () => state.calOn !== false && !state.simple && state.sessions.le
 function calBias(){ const c = (state.calib || []).slice(-6); if (c.length < 2) return 0; return Math.max(-2, Math.min(4, Math.round(avg(c.map(x => x.actual - x.guess)) * 2) / 2)); }
 function pickCalibration(a, ctx, rd){
   if (!calDue() || ctx.intro || ctx.lighter || (rd && ["rough","recovery","off"].includes(rd.level))) return;
-  const ok = a.items.map((it, i) => ({ it, i, x:exById(it.ex) })).filter(({ it, i, x }) => x.t !== "time" && klass(x) === "iso" && ["MA","CA"].includes(x.e) && !isAssisted(x) && !it.ss && !(i > 0 && a.items[i-1].ss) && it.sets.length >= 2);
+  const ok = a.items.map((it, i) => ({ it, i, x:exById(it.ex) })).filter(({ it, i, x }) => x.t !== "time" && klass(x) === "iso" && ["MA","CA"].includes(x.e) && !isAssisted(x) && !it.ss && !(i > 0 && a.items[i-1].ss) && it.sets.length >= 2 && !(a.gym && it.target && it.target.kind === "new"));   // no guessing game on a machine you're still finding a weight on
   const pick = ok[ok.length - 1]; if (!pick) return;
   pick.it.cal = true; pick.it.sets[pick.it.sets.length - 1].tag = "F";
 }
@@ -1226,17 +1301,21 @@ const trendOf = c => c == null ? "new" : c >= .05 ? "up" : c >= .015 ? "steady" 
 // Each workout for an exercise, oldest first. "improved" means it beat everything before it on some measure:
 // best set, a weight, rep or 1RM record, or more total weight moved (total reps when unloaded). Matching the same
 // top set with more good sets behind it counts as progress, so it doesn't read as a stall.
+// H.trained is every date the lift was trained, other gyms included: their numbers don't count here, but the lift
+// wasn't laid off either, so the layoff rules read those dates (lastTrained).
 let expoCache = { key:"", m:new Map() };
+const lastTrained = H => Math.max(0, ...H.map(h => h.at), ...(H.trained || []));
 function exposures(exId){
-  const ss = state.sessions, key = `${state.active && state.active.away ? "away" : ""}:${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`;
+  const ss = state.sessions, key = `${state.active && state.active.away ? "away" : ""}:${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.gyms || [])}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`, k = `${ctxGym() || ""}|${exId}`;   // one entry per gym
   if (expoCache.key !== key) expoCache = { key, m:new Map() };
-  if (!expoCache.m.has(exId)) expoCache.m.set(exId, exposuresRaw(exId));
-  return expoCache.m.get(exId);
+  if (!expoCache.m.has(k)) expoCache.m.set(k, exposuresRaw(exId));
+  return expoCache.m.get(k);
 }
 function exposuresRaw(exId){
-  const ex = exById(exId), out = [], prior = []; let bestScore = 0, bestDay = 0;
+  const ex = exById(exId), out = [], prior = [], trained = out.trained = []; let bestScore = 0, bestDay = 0;
   const awayOK = !!(state.active && state.active.away);   // hotel workouts only count inside another hotel workout
   state.sessions.forEach(s => { if (s.away && !awayOK) return; const it = s.items.find(x => x.ex === exId); if (!it) return; const work = it.sets.filter(x => x.done && x.tag !== "W" && !x.tp); if (!work.length) return;
+    const since = trained.length ? trained[trained.length - 1] : 0; trained.push(s.end); if (!sameGym(s, ex)) return;   // another gym's machine: the date counts, the numbers don't
     // a build-week 4th set doesn't count as "more total work" for progress, so it can't hide a stall
     // a light burnout or drop set (tagged D) doesn't count as more total work or a record either, so it can't hide a stall
     const core = work.some(q => q.tag !== "D") ? work.filter(q => q.tag !== "D") : work;
@@ -1245,7 +1324,7 @@ function exposuresRaw(exId){
     if (!improved){ const seen = []; improved = core.some(q => { const hit = setPRs(ex, q, prior.concat(seen)).length > 0; seen.push(q); return hit; }); }
     const pos = s.items.indexOf(it), inSS = it.ss || (pos > 0 && s.items[pos-1].ss), known = work.filter(x => x.rir != null);
     // a learning-week workout is a deload for a lift you did recently; for a new lift, or one back after 3+ weeks, it's the fresh start
-    const introOld = !!s.intro && out.length > 0 && s.end - out[out.length - 1].at < 21*dayMs;   // after a long gap the learning week is the fresh data
+    const introOld = !!s.intro && out.length > 0 && s.end - since < 21*dayMs;   // after a long gap the learning week is the fresh data
     const rs = inSS ? [] : it.sets.filter((x, k) => k > 0 && x.done && x.tag !== "W" && x.rest != null && x.rest > 0).map(x => x.rest);
     out.push({ at:s.end, dayId:s.dayId, work, score, day, improved, pos, of:s.items.length, rest:rs.length ? avg(rs) : null, restT:it.rest || null,
       back:it.back || null, pain:!!it.pain, rir:known.length ? avg(known.map(x => x.rir)) : null, pre:pos > 0 && s.items[pos-1].ss ? { ex:s.items[pos-1].ex, ov:overlapOf(exById(s.items[pos-1].ex), ex).v } : null, bad:!!((s.ready && BAD_DAY.has(s.ready.level)) || gasHit(s, pos, s.items.length) || it.optSkip || s.light || s.easy || introOld || s.away || it.pain), light:!!(s.light || s.easy || introOld || s.away), extra:!!it.extra, match:!!it.match, sid:s.id, flag:(it.target && it.target.flag) || null });
@@ -1253,13 +1332,16 @@ function exposuresRaw(exId){
   return out;
 }
 // What happened in a block: each exercise's change from its first to its last sessions, and each muscle's sets and trend
-function analyzeBlock(b){
+// (loads are compared at home only; sets done at another gym still count toward each muscle's volume)
+function analyzeBlock(b){ return atGym(null, () => analyzeBlockHome(b)); }
+function analyzeBlockHome(b){
   b = b || state.block;
   const S = blockSessions(b), ex = {}, rirs = [];
   S.forEach(s => s.items.forEach(it => {
     const e = exById(it.ex), work = it.sets.filter(x => x.done && x.tag !== "W"); if (!work.length) return;
     work.forEach(x => { if (x.rir != null) rirs.push(x.rir); });
     const r = ex[it.ex] || (ex[it.ex] = { id:it.ex, m:e.m, t:e.t, list:[], sets:0 });
+    if (!sameGym(s, e)){ r.sets += work.length; return; }
     const h = exposures(it.ex).find(x => x.at === s.end);
     r.list.push({ at:s.end, score:perfScore(work, e), best:bestSet(work, e), improved:h ? h.improved : true, bad:h ? h.bad && !h.improved : false, light:h ? h.light : false }); r.sets += work.length;
   }));
@@ -1269,14 +1351,14 @@ function analyzeBlock(b){
     const ch = n >= 2 && first > 0 ? (last - first) / first : null;
     const dl = Math.max(0, ...L.filter(x => x.light).map(x => x.at)), Lg = L.filter(x => !x.bad), La = Lg.filter(x => x.at > dl);   // a deload restarts the count
     const stuck = Lg.length >= 4 && La.length >= 3 && !La.slice(-3).some(x => x.improved);
-    return { ...r, n, ch, stuck, trend:trendOf(ch), from:L[0].best, to:L[n-1].best };
+    return { ...r, n, ch, stuck, trend:trendOf(ch), from:n ? L[0].best : "", to:n ? L[n-1].best : "" };
   });
   const TW = tripWeeks(), weeks = Math.max(1, new Set(S.map(s => weekKey(s.end, TW))).size), mus = {};
   list.forEach(r => { if (!LIFT_MUSCLES.includes(r.m)) return; const M = mus[r.m] || (mus[r.m] = { m:r.m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets; M.direct += r.sets; if (r.ch != null){ M.cw += r.ch * r.sets; M.w += r.sets; } });
   list.forEach(r => Object.entries(creditOf(exById(r.id))).forEach(([m, w]) => { if (m === r.m || w >= 1) return; const M = mus[m] || (mus[m] = { m, sets:0, direct:0, cw:0, w:0 }); M.sets += r.sets * w; }));
   Object.values(mus).forEach(M => { M.ch = M.w ? M.cw / M.w : null; M.trend = trendOf(M.ch); M.perWeek = M.sets / weeks; });
   const calWeeks = Math.max(1, Math.ceil(((b.end || Date.now()) - b.start) / (7*dayMs)));
-  return { S, weeks, ex:list, mus, rir:rirs.length ? avg(rirs) : null, adherence:Math.min(1, S.filter(s => s.dayId).length / Math.max(1, calWeeks * Math.max(1, state.days.length) - tripMissed(b.start, b.end || Date.now()))) };
+  return { S, weeks, ex:list.filter(r => r.n), mus, rir:rirs.length ? avg(rirs) : null, adherence:Math.min(1, S.filter(s => s.dayId).length / Math.max(1, calWeeks * Math.max(1, state.days.length) - tripMissed(b.start, b.end || Date.now()))) };
 }
 
 // ---------- targets: what to lift today ----------
@@ -1300,7 +1382,7 @@ function splitOf(tpl, ctx){
   const ex = exById(tpl.ex); if (ex.t === "time" || isAssisted(ex)) return null;
   const H = exposures(tpl.ex); if (!H.length) return null;
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;   // the same workout targetFor reads
-  if (Date.now() - latest.at >= 21*dayMs) return null;
+  if (Date.now() - lastTrained(H) >= 21*dayMs) return null;
   const nd = ref.work.filter(q => q.tag !== "D"), work = ref.extra && nd.length > 3 ? nd.slice(0, -1) : nd, ws = work.map(q => num(q.w) || 0), W = ws[0];
   const a = ws.findIndex(w => w !== W); if (!(W > 0) || a < 1) return null;
   const L = ws[a]; if (!(L > 0 && L < W) || ws.slice(a).some(w => w !== L)) return null;
@@ -1329,7 +1411,14 @@ function targetFor(tpl, ctx){
     : `Like ${ref0Ago(tpl, ctx)}: ${W} first, then ${Lw} to stay in range, a rep more at each weight.${topR.every(r => r >= hi) ? ` Set 1 holds at ${hi} until the ${Lw} sets catch up.` : ""} The ${Lw} sets move up once they reach ${hi}; the top weight goes up once every set is on it.`;
   return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };
 }
-const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? "last time" : "last week"; };
+const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? lastTimeWord(H) : "last week"; };
+const lastTimeWord = H => lastTrained(H) > H[H.length-1].at ? "last time here" : "last time";   // done at another gym since
+// a machine you've used elsewhere but not at this gym: no weight carries over, only the rep range and this week's effort
+function newMachineWhy(ex, lo, hi, rir){
+  const left = rir[0] === rir[1] ? `${rir[0]}` : `${rir[0]}–${rir[1]}`, why = "Machines load differently from gym to gym, so your numbers from elsewhere aren't used.";
+  if (ex.t === "time") return `New machine: pick a weight you can hold for ${lo}–${hi} seconds. ${why}`;
+  return `New machine: pick ${isAssisted(ex) ? "an amount of help" : "a weight"} you can do for ${lo}–${hi} reps with ${left} left in the tank. ${why}`;
+}
 // How to find a starting weight on a lift you've never logged. Stopping a few reps short is the safe way to learn a lift,
 // and the app moves the weight from what you log, so a guess that's a bit light costs nothing.
 function firstTimeWhy(ex, lo, hi, intro){
@@ -1350,9 +1439,9 @@ function targetForBase(tpl, ctx){
   const rir = planRir(ex, ctx.rir);
   const fill = (w, r, kind, why) => ({ kind, why, w, reps:Array.from({length:n}, (_,k) => Array.isArray(r) ? (r[k] != null ? r[k] : r[r.length-1]) : r) });
   const H = exposures(tpl.ex);
-  if (!H.length) return fill("", "", "new", firstTimeWhy(ex, lo, hi, ctx.intro));
+  if (!H.length) return fill("", "", "new", (H.trained || []).length ? newMachineWhy(ex, lo, hi, rir) : firstTimeWhy(ex, lo, hi, ctx.intro));
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;
-  const ago = ref === latest ? "last time" : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
+  const ago = ref === latest ? lastTimeWord(H) : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
   // Workouts you marked rough or off before starting, or ran out of gas in, don't count toward a stall or a slide, unless you made progress anyway.
   // A deload (lighter week, easier mid-block week, learning week) clears fatigue, so it restarts the stall and slide count:
   // only workouts after the last one are read, and it takes 3 of them to call a stall again.
@@ -1392,7 +1481,7 @@ function targetForBase(tpl, ctx){
   }
   const work0 = ref.work.some(s => s.tag !== "D") ? ref.work.filter(s => s.tag !== "D") : ref.work;
   const work = ref.extra && work0.length > 3 ? work0.slice(0, -1) : work0;   // a build-week 4th set doesn't decide next week
-  const away = Math.round((Date.now() - latest.at) / (7*dayMs));
+  const T = H.trained, lastAt = lastTrained(H), away = Math.round((Date.now() - lastAt) / (7*dayMs));   // a week of it at another gym isn't a layoff
   if (ex.t === "time"){
     const T = Math.max(...work.map(s => parseTime(s.r) || 0)), w = (work.find(s => s.w) || {}).w || "";
     if (ctx.intro) return fill(w, fmtTime(Math.max(lo, Math.round(T * .8 / 5) * 5)), "deload", "Learning week: hold about 80% of last time.");
@@ -1442,7 +1531,7 @@ function targetForBase(tpl, ctx){
   if (away >= 6){ const w = pct90(); return fill(w, lo, "down", `It's been ${away} weeks since you did this. Start around 90% of last time and build back up.`); }
   // 3–5 weeks away: strength mostly holds for about 4 weeks off, so the weight stays and only a jump waits (reps can still
   // go up). A lift you only do every few weeks anyway isn't held back each time.
-  const prevAt = H.length >= 2 ? H[H.length-2].at : null, layoff = Date.now() - latest.at >= 21*dayMs && !(prevAt && latest.at - prevAt >= 21*dayMs);
+  const prevAt = T.length >= 2 ? T[T.length-2] : null, layoff = Date.now() - lastAt >= 21*dayMs && !(prevAt && lastAt - prevAt >= 21*dayMs);
   if (layoff && (ready || (ctx.ready === "great" && readyAt(hi - 1)))) return fill(W, topR.map(r => Math.max(lo, Math.min(hi, r))), "same", `It's been ${away} weeks since you did this. Same weight as last time (${fmtW(W)}); match your reps before moving up.`);
   if (ready && (ctx.ready === "rough" || ctx.ready === "off"))
     return ctx.ready === "rough" ? fill(W, topR, "same", `Rough day: hold at ${fmtW(W)} and match ${ago}. The jump can wait for a better day.`)
@@ -2274,6 +2363,11 @@ async function restoreFrom(text, tab, merge){
   if (merge){
     if (data.units && data.units !== state.units){ showToast(`That backup is in ${esc(data.units)} and this phone is in ${state.units}. Switch units to match, then merge.`); render(); return false; }
     const next = JSON.parse(JSON.stringify(state)), have = new Set(next.sessions.map(x => x.id)), newS = data.sessions.filter(x => x.id && !have.has(x.id));
+    // gyms: by id, then by name (the same gym added on both devices), and the workouts coming in follow
+    gymFix(next); gymFix(data); if (!next.gyms) next.gyms = []; const gmap = {};
+    (data.gyms || []).forEach(g => { const nm = g.name.toLowerCase(), mine = next.gyms.find(q => q.id === g.id) || (nm !== "other gym" && next.gyms.find(q => q.name.toLowerCase() === nm));
+      if (!mine){ next.gyms.push(g); return; } gmap[g.id] = mine.id; mine.base = { ...g.base, ...mine.base }; });
+    newS.forEach(x => ["gym","gym0"].forEach(k => { if (own(gmap, x[k])) x[k] = gmap[x[k]]; }));
     next.sessions = [...next.sessions, ...newS].sort((a, b) => a.end - b.end);
     const ids = new Set(next.custom.map(c => c.id)); (data.custom || []).forEach(c => { if (!ids.has(c.id)) next.custom.push(c); });
     let days = 0; Object.entries((data.body && data.body.log) || {}).forEach(([k, e]) => { if (!e || typeof e !== "object" || !/^\d{4}-\d\d-\d\d$/.test(k)) return; const mine = next.body.log[k] || (next.body.log[k] = {}); let any = false; Object.entries(e).forEach(([f, v]) => { if (mine[f] == null && v != null){ mine[f] = v; any = true; } }); if (any) days++; });
@@ -2603,7 +2697,7 @@ function sessionView(){
     const whys = [
       ssPrev && ssWarnText(exById(a.items[xi-1].ex), ex) ? `⚠️ Starts tired from ${esc(exById(a.items[xi-1].ex).n)}. Compare its numbers to other superset days, not your fresh best.` : "",
       it.fbWhy ? `${it.fbAdj > 0 ? "📈" : "📉"} ${esc(it.fbWhy)}` : it.awayWhy ? `✈️ ${esc(it.awayWhy)}` : it.matchWhy ? `🔗 ${esc(it.matchWhy)}` : it.extra ? `📈 Build week: a 4th set, since this one's still progressing. If set 4 lands under ${it.lo || 8}, it goes back to 3 for the rest of the block.` : "",
-      baseLikely(ex) && loaded(ex) && !(ex.id in state.base) ? `⚙️ This machine may add starting resistance (look for a sticker). Enter it once on the exercise page (tap the exercise name), or put 0 if there isn't one.` : ""
+      baseLikely(ex) && loaded(ex) && !baseKnown(ex) ? `⚙️ This machine may add starting resistance (look for a sticker). Enter it once on the exercise page (tap the exercise name), or put 0 if there isn't one.` : ""
     ].filter(Boolean);
     return `<div class="panel exc ${inSS?"ss":""} ${it.ss?"ss-a":""} ${ssPrev?"ss-b":""}">
       ${inSS?`<span class="sslabel">${it.ss?"Superset · then":"Superset · after"} ${esc(exById((it.ss?a.items[xi+1]:a.items[xi-1]).ex).n)}${ssPrev && ssWarnText(exById(a.items[xi-1].ex), ex) ? " ⚠️" : ""}</span>`:""}
@@ -2611,7 +2705,7 @@ function sessionView(){
         <div class="iconbtns"><button id="swap-${xi}" data-act="swap" data-x="${xi}" aria-label="Swap ${esc(ex.n)}">⇄ Swap</button><button id="up-${xi}" data-act="sxUp" data-x="${xi}" aria-label="Move ${esc(ex.n)} up" ${ssAtEdge(a.items, xi, -1)?"disabled":""}>↑</button><button id="rm-${xi}" data-act="sxRm" data-x="${xi}" aria-label="Remove ${esc(ex.n)}">${confirmKey==="sxrm"+xi?"Remove?":"✕"}</button></div></div>
       ${note ? `<div class="notepre">📝 ${esc(note)}</div>` : ""}
       ${it.coachNote ? `<div class="notepre">🤖 ${esc(it.coachNote)}</div>` : ""}
-      ${last ? `<div class="prev num">Last time (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">First time logging this one.</div>`}
+      ${last ? `<div class="prev num">Last time (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">${ctxGym() && gymDep(ex) && doneBefore(it.ex) ? "First time on this one at this gym." : "First time logging this one."}</div>`}
       ${it.target ? targetLine(it, ex) : hint ? `<span class="hintup">${hint}</span>` : ""}
       ${tempoRow(it, ex, xi)}
       ${whys.length ? `<details class="why" id="why-${esc(it.ex)}-${xi}"><summary>ⓘ Why today${it.fbAdj > 0 || it.extra ? ": one extra set" : it.fbAdj < 0 ? ": one set fewer" : ""}</summary>${whys.map(w => `<p class="hint" style="font-size:0.735rem;margin:0">${w}</p>`).join("")}</details>` : ""}
@@ -2740,13 +2834,14 @@ function muscleCall(m){
   const L = S[S.length - 1]; if (!L) return null;
   const sore = L.fb.m[m].sore, its = L.items.filter(it => exById(it.ex).m === m);
   const pumpL = its.map(it => ((L.fb.x || {})[it.ex] || {}).stim).filter(v => v != null), pump = pumpL.length ? Math.max(...pumpL) : 1;
-  const ex = its.map(it => { const H = exposures(it.ex).filter(h => !h.light), k = H.findIndex(h => h.sid === L.id); return k > 0 ? { up:H[k].improved, down:H[k].score < H[k-1].score * .97 } : null; }).filter(Boolean);
+  // each lift is compared within the gym that workout was at
+  const ex = atGym(gymOf(L), () => its.map(it => { const H = exposures(it.ex).filter(h => !h.light), k = H.findIndex(h => h.sid === L.id); return k > 0 ? { up:H[k].improved, down:H[k].score < H[k-1].score * .97 } : null; }).filter(Boolean)), blind = !!gymOf(L) && !ex.length;   // all new machines: no evidence of "no progress"
   const up = ex.some(e => e.up), down = ex.length && ex.filter(e => e.down).length >= ex.length / 2;
   if (sore === 2 || (down && sore >= 1)) return { call:"less", why:sore === 2 ? "still sore when you started last time" : "sore and slipping" };
   // Adding is slower than removing: soreness and pump are weak signals of growth (Schoenfeld & Contreras 2013), so a set
   // is added only when two sessions in a row say "recovered" and the lift isn't moving. A weak pump alone never adds one.
   const P = S[S.length - 2], agree = !!P && P.fb.m[m].sore === 0;
-  if (sore === 0 && !down && !up && agree) return { call:"more", why:`recovered two sessions running, and no progress last time${pump === 0 ? " (weak pump too)" : ""}`, streak:S.length >= 3 && S[S.length-3].fb.m[m].sore === 0 && muscleWas(P, m, "more") };
+  if (sore === 0 && !down && !up && agree && !blind) return { call:"more", why:`recovered two sessions running, and no progress last time${pump === 0 ? " (weak pump too)" : ""}`, streak:S.length >= 3 && S[S.length-3].fb.m[m].sore === 0 && muscleWas(P, m, "more") };
   return { call:"hold", why:"" };
 }
 const muscleWas = (sess, m, call) => sess.items.some(it => exById(it.ex).m === m && it.fbAdj === (call === "more" ? 1 : -1));
@@ -2793,7 +2888,7 @@ function summaryView(){
     <div class="stats num"><span><b>${fmtTime((s.end-s.start)/1000)}</b>time</span><span><b>${setsOf(s)}</b>sets</span><span><b>${volumeOf(s).toLocaleString()}</b>${U()} lifted</span></div>
     ${(()=>{ const e = effortLine(s); return e ? `<div style="font-weight:700" id="effortLine">${e}</div>` : ""; })()}
     ${gasRow(s, "gasSum")}${s.gas && gasPattern() ? `<div style="font-size:0.824rem;font-weight:600" id="gasPat">⛽ ${gasPattern()}</div>` : ""}
-    ${s.prs && s.prs.length ? (s.prk ? `<div style="font-weight:700">🏆 New PR${s.prs.length>1?"s":""}${s.prs.map(id=>`<div style="font-weight:600">${esc(exById(id).n)}: ${(s.prk[id]||[]).map(esc).join(" · ")}</div>`).join("")}</div>` : `<div style="font-weight:700">🏆 New PR${s.prs.length>1?"s":""}: ${s.prs.map(id=>esc(exById(id).n)).join(", ")}</div>`) : ""}
+    ${(({ prs, prk }) => prs.length ? (prk ? `<div style="font-weight:700">🏆 New PR${prs.length>1?"s":""}${prs.map(id=>`<div style="font-weight:600">${esc(exById(id).n)}: ${(prk[id]||[]).map(esc).join(" · ")}</div>`).join("")}</div>` : `<div style="font-weight:700">🏆 New PR${prs.length>1?"s":""}: ${prs.map(id=>esc(exById(id).n)).join(", ")}</div>`) : "")(prsOf(s))}
     ${tg.length ? `<div style="font-weight:700">🎯 Hit your target on ${hit} of ${plural(tg.length, "exercise")}.${hit < tg.length ? " Next time's targets adjust to what you did today." : ""}</div>` : ""}
     ${fbPanel(s)}
     ${s.blockDone ? `<div style="font-weight:800">🎉 That wraps up Block ${s.blockDone}. Next, review what got stronger and build your next block.</div>` : ""}
@@ -2984,7 +3079,7 @@ function historyView(){
   // the newest 25 at first: drawing years of workouts on every tap made the tab slow
   const shown = [...state.sessions].map((s,i)=>[s,i]).reverse().slice(0, histShow), more = state.sessions.length - shown.length;
   const list = shown.map(([s,i]) => `<div class="sess"><div class="sh"><b>${esc(s.dayName)}</b><span class="sm">${fmtDate(s.end)}</span></div>
-    <span class="sm num">${fmtTime((s.end-s.start)/1000)} · ${plural(setsOf(s),"set")} · ${volumeOf(s).toLocaleString()} ${U()}${s.prs&&s.prs.length?` · 🏆 ${plural(s.prs.length,"PR")}`:""}${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && FED_LOW.has(s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${gasOut(s) ? ` · ⛽ ${GAS_WORD[s.gas]}` : ""}${s.from === "photo" ? " · 📷 from a photo" : ""}</span>
+    <span class="sm num">${fmtTime((s.end-s.start)/1000)} · ${plural(setsOf(s),"set")} · ${volumeOf(s).toLocaleString()} ${U()}${(n => n ? ` · 🏆 ${plural(n,"PR")}` : "")(prsOf(s).prs.length)}${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && FED_LOW.has(s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${gasOut(s) ? ` · ⛽ ${GAS_WORD[s.gas]}` : ""}${s.from === "photo" ? " · 📷 from a photo" : ""}</span>
     <details id="hdet-${esc(s.id)}"><summary>Details</summary>${s.items.map((it, ii) => ({ it, ii })).filter(({ it }) => it.sets.some(x=>x.done)).map(({ it, ii })=>{ const ex = exById(it.ex); return `<div class="ex num"><b>${esc(ex.n)}:</b> ${it.sets.filter(x=>x.done).map(x=>fmtSet(x, ex.t)).join(", ")}${it.first ? ` · started ${SIDE[it.first].toLowerCase()}` : ""} <button class="chip" style="padding:2px 8px;font-size:0.706rem" data-act="histPain" data-sid="${esc(s.id)}" data-i="${ii}" id="hp-${esc(s.id)}-${ii}" aria-pressed="${!!it.pain}">😣 ${it.pain ? "Hurt" : "Hurt?"}</button></div>`; }).join("") || `<div class="ex hint">No completed sets.</div>`}
       ${gasRow(s, "gh-" + i)}
       <button class="small" style="margin-top:6px" data-act="saveHist" data-sid="${esc(s.id)}" id="svh-${i}">💾 Save as a workout</button>
@@ -2997,10 +3092,10 @@ function historyView(){
 // Setup that rarely changes (starting resistance, smallest jump) lives here instead of on every workout card.
 function exPageView(){
   const ex = exById(exPage); if (!ex) return "";
-  const { pts, spark } = exHistory(ex.id), last = pts[pts.length - 1], note = (state.notes || {})[ex.id] || "", r = sfrOf(ex.id);
+  const { pts, spark, skipped } = exHistory(ex.id), all = pts.concat(skipped).sort((a, b) => a.at - b.at), last = all[all.length - 1], note = (state.notes || {})[ex.id] || "", r = sfrOf(ex.id);
   const best = pts.reduce((m, p) => Math.max(m, p.best), 0), heavy = Math.max(0, ...pts.flatMap(p => p.sets.filter(q => q.tag !== "W").map(q => num(q.w) || 0)));
   const blocks = state.blocks.filter(b => (b.days || []).some(d => d.items.some(it => it.ex === ex.id))).map(b => b.n);
-  const pains = pts.filter(p => p.pain).map(p => fmtDate(p.at));
+  const pains = all.filter(p => p.pain).map(p => fmtDate(p.at));
   const tiles = `<div class="tiles">${[[pts.length, "workouts"], [last ? agoTxt(last.at) : "–", "last done"], ...(ex.t === "time" || isAssisted(ex) ? [] : [[best ? Math.round(best) : "–", `best est. 1RM (${U()})`], [heavy ? +heavy.toFixed(1) : "–", `heaviest (${U()})`]])].map(([v, l]) => `<div class="tile"><div class="v num">${v}</div><div class="l">${l}</div></div>`).join("")}</div>`;
   return `<div class="modal keep" role="dialog" aria-modal="true" aria-label="Exercise: ${esc(ex.n)}"><div class="mb" style="padding-top:calc(16px + env(safe-area-inset-top,0px))"><div class="inner" style="display:flex;flex-direction:column;gap:12px;padding-bottom:24px">
     <div><h2>${esc(ex.n)}</h2><span class="hint">${esc(ex.m)} · ${EQ[ex.e] || ""} · ${{ heavy:"big compound lift", comp:"compound", iso:"isolation", time:"timed hold" }[klass(ex)] || ""}</span></div>
@@ -3020,14 +3115,18 @@ function exPageView(){
     ${r ? `<p class="hint">How it's felt lately (${plural(r.n, "rating")}): ${r.stim != null ? `works the muscle <b>${FB_STIM[Math.round(r.stim)].toLowerCase()}</b>` : ""}${r.stim != null && r.joint != null ? ", " : ""}${r.joint != null ? `joints <b>${FB_JOINT[Math.round(r.joint)].toLowerCase()}</b>` : ""}.</p>` : ""}
     ${blocks.length ? `<p class="hint">In your program in block${blocks.length > 1 ? "s" : ""} ${blocks.join(", ")}${state.days.some(d => d.items.some(it => it.ex === ex.id)) ? " and now" : ""}.</p>` : ""}
     ${pains.length ? `<p class="hint">😣 Marked as hurting: ${pains.slice(-5).join(", ")}.</p>` : ""}
-    ${pts.length ? `<div class="eyebrow">History</div><div class="tablewrap"><table class="st"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Sets</th>${ex.t==="time"?"":"<th>e1RM</th>"}</tr></thead><tbody>${pts.slice(-12).reverse().map(p=>`<tr><td style="text-align:left">${fmtDate(p.at)}</td><td style="text-align:left;white-space:normal">${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div>` : `<p class="hint">No workouts with this one yet.</p>`}
+    ${pts.length ? `<div class="eyebrow">History</div><div class="tablewrap"><table class="st"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Sets</th>${ex.t==="time"?"":"<th>e1RM</th>"}</tr></thead><tbody>${pts.slice(-12).reverse().map(p=>`<tr><td style="text-align:left">${fmtDate(p.at)}</td><td style="text-align:left;white-space:normal">${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div>` : `<p class="hint">${skipped.length ? EX_ELSEWHERE : "No workouts with this one yet."}</p>`}
   </div></div><div class="mf"><button class="primary" data-act="exPageClose" id="exPageClose" style="width:100%">Done</button></div></div>`;
 }
 // one exercise's workouts (best estimated 1RM and the sets) and its 1RM chart, for Progress and the exercise page
-function exHistory(id){
-  const pts = [];
+// Like every other load comparison: the machine's starting resistance is added, and hotel workouts and another gym's
+// machines are left out (g: null = home, left out = the workout in progress). Those come back in skipped, for the UI.
+const EX_ELSEWHERE = "So far only done at a hotel or another gym, and those numbers aren't compared with here.";
+function exHistory(id, g = ctxGym()){
+  const pts = [], skipped = [], ex = exById(id), bs = baseOf(ex, g);
   state.sessions.forEach(s => { const it = s.items.find(x=>x.ex===id); if (!it) return; const ds = it.sets.filter(x=>x.done); if (!ds.length) return;
-    const best = Math.max(0, ...ds.map(x => x.tp ? 0 : e1rm(num(x.w), num(x.r)) || 0)); pts.push({ at:s.end, best, sets:ds, pain:!!it.pain }); });
+    if (s.away || !sameGym(s, ex, g)){ skipped.push({ at:s.end, sets:ds, pain:!!it.pain, away:!!s.away, gym:gymOf(s) }); return; }
+    const best = Math.max(0, ...ds.map(x => x.tp ? 0 : e1rm((num(x.w) || 0) + bs, num(x.r)) || 0)); pts.push({ at:s.end, best, sets:ds, pain:!!it.pain }); });
   let spark = "";
   const valid = pts.filter(p=>p.best>0);
   if (valid.length >= 2){
@@ -3040,7 +3139,7 @@ function exHistory(id){
       ${xy.map((p,k)=>`<circle cx="${p[0]}" cy="${p[1]}" r="${k===xy.length-1?5:3.5}" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"><title>${fmtDate(valid[k].at)}: ${Math.round(valid[k].best)} ${U()}</title></circle>`).join("")}
     </svg>`;
   }
-  return { pts, spark };
+  return { pts, spark, skipped };
 }
 // Your last 4 training blocks next to each other, worked out from the workouts themselves (so a unit switch stays right):
 // workouts done, estimated 1RM on the lifts you did in at least two of them, weekly hard sets per muscle, bodyweight and waist.
@@ -3049,7 +3148,7 @@ function blockCompare(){
   if (B.length < 2) return "";
   const cols = B.map(b => { const S = blockSessions(b).filter(x => !x.light), end = b.end || Date.now(), wks = Math.max(1, (end - b.start) / (7*dayMs)), best = {}, sets = {};
     S.forEach(x => x.items.forEach(it => { const ex = exById(it.ex), work = it.sets.filter(q => q.done && q.tag !== "W");
-      work.forEach(q => { const v = ex.t === "time" || isAssisted(ex) ? null : e1rm((num(q.w) || 0) + baseOf(ex), num(q.r)); if (v) best[it.ex] = Math.max(best[it.ex] || 0, v - baseOf(ex)); });
+      const bs = baseOf(ex, null); if (sameGym(x, ex, null)) work.forEach(q => { const v = ex.t === "time" || isAssisted(ex) ? null : e1rm((num(q.w) || 0) + bs, num(q.r)); if (v) best[it.ex] = Math.max(best[it.ex] || 0, v - bs); });
       Object.entries(creditOf(ex)).forEach(([m, c]) => { sets[m] = (sets[m] || 0) + c * work.length; }); }));
     const wAt = t => week7("w", t, 2), waAt = t => waistNear(t);
     return { b, S, wks, best, sets, w0:wAt(addDays(b.start, 6)), w1:wAt(end), wa0:waAt(addDays(b.start, 6)), wa1:waAt(end) }; });
@@ -3107,14 +3206,15 @@ function progressView(){
     <p class="hint">The green zone is 10–20 working sets. Warm-ups aren't counted. A set counts half for a muscle that helps a lot (rows for biceps, presses for triceps, squats for glutes). Most people grow best somewhere in that range.</p></div>`;
   // records
   const recIds = [...new Set(S.flatMap(s => s.items.filter(it => workSets(it.sets).length).map(it => it.ex)))];
-  const recs = recIds.map(id => { const ex = exById(id), h = prHistory(id, null, false), P = h.sets.map(q => ({ w:num(q.w) || 0, r:num(q.r) || 0, t:parseTime(q.r) || 0 }));
+  // home records: hotel workouts and other gyms' machines are left out, and a lift only done there has no row
+  const recs = atGym(null, () => recIds.map(id => { const ex = exById(id), h = prHistory(id, null, false); if (!h.n) return null; const P = h.sets.map(q => ({ w:num(q.w) || 0, r:num(q.r) || 0, t:parseTime(q.r) || 0 }));
     if (ex.t === "time") return { id, ex, hold:Math.max(0, ...P.map(q => q.t)) };
     const as = isAssisted(ex), ws = P.map(q => q.w), top = as ? Math.min(...ws) : Math.max(...ws);
     const e1 = loaded(ex) && !as ? Math.max(0, ...P.map(q => e1rm(q.w + baseOf(ex), q.r) || 0)) : 0;
-    const days = S.map(s => s.items.filter(it => it.ex === id).map(it => workSets(it.sets)).find(x => x.length)).filter(Boolean);
+    const days = S.filter(s => !s.away && sameGym(s, ex)).map(s => s.items.filter(it => it.ex === id).map(it => workSets(it.sets)).find(x => x.length)).filter(Boolean);
     const bestDay = days.reduce((b, d) => dayScore(ex, d) > (b ? dayScore(ex, b) : -1) ? d : b, null);
     return { id, ex, as, top, topR:Math.max(0, ...P.filter(q => q.w === top).map(q => q.r)), e1, day:bestDay ? dayLabel(ex, bestDay).replace("Best day: ", "") : "–" };
-  }).sort((a, b) => (b.e1 || 0) - (a.e1 || 0) || a.ex.n.localeCompare(b.ex.n));
+  }).filter(Boolean)).sort((a, b) => (b.e1 || 0) - (a.e1 || 0) || a.ex.n.localeCompare(b.ex.n));
   const prList = recs.map(r => [r.id]);
   const cl = state.calib || [], cb = calBias();
   const calCard = `<div class="panel" style="gap:8px"><div class="row"><h3 class="grow">🎯 Reps-in-reserve check</h3><button class="chip" data-act="calToggle" id="calToggle" aria-pressed="${state.calOn !== false}">${state.calOn !== false ? "On" : "Off"}</button></div>
@@ -3125,13 +3225,14 @@ function progressView(){
   // exercise detail
   const done = [...new Set(S.flatMap(s => s.items.filter(it=>it.sets.some(x=>x.done)).map(it=>it.ex)))].sort((a,b)=>exById(a).n.localeCompare(exById(b).n));
   if (!progressEx || !done.includes(progressEx)) progressEx = prList.length ? prList[0][0] : done[0];
-  const ex = exById(progressEx), { pts, spark } = exHistory(progressEx);
+  const ex = exById(progressEx), { pts, spark } = exHistory(progressEx, null);
   const detail = `<div class="panel"><h3>Exercise history</h3>
     <select id="progressEx" aria-label="Exercise">${done.map(id=>`<option value="${id}" ${id===progressEx?"selected":""}>${esc(exById(id).n)}</option>`).join("")}</select>
     <button class="small" data-act="exPage" data-id="${esc(ex.id)}" id="xpg-prog">📖 Open the full exercise page</button>
     ${spark ? `<div class="eyebrow">Estimated 1RM (${U()})</div>${spark}` : ""}
-    ${repRecords(ex)}
-    <div class="tablewrap"><table class="st"><thead><tr><th>Date</th><th>Sets</th>${ex.t==="time"?"":"<th>Best e1RM</th>"}</tr></thead><tbody>${pts.slice().reverse().map(p=>`<tr><td>${fmtDate(p.at)}</td><td>${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div></div>`;
+    ${repRecords(ex, null)}
+    ${pts.length ? "" : `<p class="hint">${EX_ELSEWHERE}</p>`}
+    <div class="tablewrap" ${pts.length ? "" : "hidden"}><table class="st"><thead><tr><th>Date</th><th>Sets</th>${ex.t==="time"?"":"<th>Best e1RM</th>"}</tr></thead><tbody>${pts.slice().reverse().map(p=>`<tr><td>${fmtDate(p.at)}</td><td>${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div></div>`;
   // charts fold away so the page stays short; simple mode leaves out the coaching panels
   const fold = (id, title, html) => `<details class="fold" id="${id}"><summary class="foldsum">${title}</summary>${html}</details>`;
   const simple = !!state.simple;
@@ -3856,8 +3957,9 @@ function programText(){
   return `Their program, done in rotation:\n` + state.days.map((d, i) => { const last = [...state.sessions].reverse().find(s => s.dayId === d.id);
     return `${d.name}${i === nx ? " (up next)" : ""}, last done ${last ? agoTxt(last.end) : "never"}: ${d.items.map(it => { const ex = exById(it.ex); return `${ex.n} ${it.sets}×${it.lo}–${it.hi}${ex.t === "time" ? "s" : ""}`; }).join(", ") || "no exercises"}`; }).join("\n");
 }
+const gymText = s => gymOf(s) ? ` · at another gym (${(gymById(gymOf(s)) || {}).name || "Other gym"}; its machine, cable and Smith weights don't compare with their home gym's)` : "";
 function sessText(s){
-  return `${enDate(s.end)} · ${s.dayName} · ${Math.round((s.end - s.start) / 60000)} min${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && own(FED_WORD, s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${own(GAS_WORD, s.gas) ? ` · ${GAS_WORD[s.gas]}` : ""}\n`
+  return `${enDate(s.end)} · ${s.dayName}${gymText(s)} · ${Math.round((s.end - s.start) / 60000)} min${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && own(FED_WORD, s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${own(GAS_WORD, s.gas) ? ` · ${GAS_WORD[s.gas]}` : ""}\n`
     + s.items.filter(it => it.sets.some(x => x.done)).map(it => { const ex = exById(it.ex); return `  ${ex.n}: ${it.sets.filter(x => x.done).map(x => fmtSet(x, ex.t)).join(", ")}${it.first ? ` (started ${SIDE[it.first].toLowerCase()} side)` : ""}`; }).join("\n");
 }
 function historyText(n){
@@ -3873,7 +3975,7 @@ function dayText(day){
 }
 function activeText(){
   const a = state.active;
-  return `They're ${Math.round((Date.now() - a.start) / 60000)} minutes into ${a.dayName}${a.ready ? ` (felt ${READY_WORD[a.ready.level] || a.ready.level} before starting${own(FED_WORD, a.ready.fed) ? `; ${FED_WORD[a.ready.fed]}` : ""})` : ""}. Where they are:\n` + (a.items.map(it => {
+  return `They're ${Math.round((Date.now() - a.start) / 60000)} minutes into ${a.dayName}${gymText(a)}${a.ready ? ` (felt ${READY_WORD[a.ready.level] || a.ready.level} before starting${own(FED_WORD, a.ready.fed) ? `; ${FED_WORD[a.ready.fed]}` : ""})` : ""}. Where they are:\n` + (a.items.map(it => {
     const ex = exById(it.ex), done = it.sets.filter(s => s.done), left = it.sets.length - done.length, t = it.target;
     return `- ${ex.n} (${ex.m}): ${done.length ? `done ${done.map(s => fmtSet(s, ex.t)).join(", ")}` : "not started"}${left ? `; ${plural(left, "set")} left${t && t.kind !== "new" ? ` (target ${t.w !== "" && t.w != null ? `${t.w} × ` : ""}${t.reps.join(", ")})` : ""}` : "; finished"}`;
   }).join("\n") || "No exercises yet.");
@@ -4075,8 +4177,8 @@ function interviewText(){
 function liftsText(A){
   const S = A.S;
   return A.ex.filter(r => LIFT_MUSCLES.includes(r.m)).map(r => {
-    const H = exposures(r.id).filter(h => S.some(x => x.end === h.at)), prs = S.filter(x => x.prk && x.prk[r.id]).length, fl = {};
-    S.forEach(x => x.items.forEach(it => { if (it.ex === r.id && it.target && it.target.flag) fl[it.target.flag] = 1; }));
+    const H = exposures(r.id).filter(h => S.some(x => x.end === h.at)), Sh = S.filter(x => sameGym(x, exById(r.id), null)), prs = Sh.filter(x => (prsOf(x).prk || {})[r.id]).length, fl = {};
+    Sh.forEach(x => x.items.forEach(it => { if (it.ex === r.id && it.target && it.target.flag) fl[it.target.flag] = 1; }));
     const rirs = H.map(h => h.rir).filter(v => v != null), pre = H.filter(h => h.pre && h.pre.ov >= .5), bad = H.filter(h => h.bad).length;
     return `- ${exById(r.id).n} (${r.m}): ${plural(r.n, "session")}, best set ${r.from} → ${r.to}${r.ch != null ? ` (${pct(r.ch)})` : ""}, ${TREND[r.trend].toLowerCase()}${r.stuck ? ", no progress of any kind in its last 3 sessions" : ""}${prs ? `, ${plural(prs, "workout")} with a PR` : ""}${rirs.length ? `, ${avg(rirs).toFixed(1)} reps in reserve on average` : ""}${pre.length ? `, came second in an overlapping superset ${plural(pre.length, "time")} (after ${exById(pre[0].pre.ex).n})` : ""}${bad ? `, ${bad} of its sessions on days that don't count toward a stall (rough, light, away, pain or ran out of gas)` : ""}${Object.keys(fl).length ? `. The app's stall check said it ${Object.keys(fl).map(k => FLAG_WORD[k]).join("; ")}` : ""}.`;
   }).join("\n") || "Not enough sessions to compare yet.";
@@ -4412,7 +4514,7 @@ function plogSave(){
     return { ex:ids[i], sets:e.sets.map(s => ({ w:s.w, r:s.r, done:true, ...(s.tag ? { tag:s.tag } : {}) })), targetSets:e.sets.filter(s => s.tag !== "W").length, lo:Math.min(...reps), hi:Math.max(...reps), rest:restFor(x), ss:false }; });
   // a past day's workout is placed at 6 pm that day; today's ends now
   const end = p.date === dkey(Date.now()) ? Date.now() : new Date(dayOf(p.date)).setHours(18, 0, 0, 0), start = end - (p.res.minutes || estMins(items)) * 60000;
-  const { prs, prk } = sessionPRs(items, end, false);
+  const { prs, prk } = sessionPRs(items, end, false, null);
   const sess = { id:uid(), dayId:day ? day.id : null, dayName:p.title.trim() || (day ? day.name : "Workout"), start, end, items, prs, prk, from:"photo" };
   const at = state.sessions.findIndex(s => s.end > end);
   if (at < 0) state.sessions.push(sess); else state.sessions.splice(at, 0, sess);
@@ -4556,14 +4658,17 @@ function addBuildSets(a, day, ctx){
 // which leaves that exercise out of the stall read, like running out of gas.
 function fastedDay(a){ a.items.forEach(it => { const n = it.sets.filter(q => q.tag !== "W").length; if (it.optN == null && n >= 4) it.optN = n; }); }
 function savedDay(id){ const t = state.saved.find(z => z.id === id); return t ? { id:"saved:" + t.id, name:t.name, items:t.items.map(it => ({ ...it })), savedId:t.id } : null; }
-function startSession(day, rd){
-  const ctx = sessionCtx(day ? day.id : null), on = tripOn(), away = day && day.away ? day.away : on && (!day || day.savedId) ? { trip:on.id, date:dkey(Date.now()) } : null;
+// gym (optional): the id of another gym you're training at today; left out or null = home. It's a regular workout there,
+// even during a trip, unless it's one of the trip's own hotel days.
+function startSession(day, rd, gym){
+  gym = gym && gymById(gym) && !(day && day.away) ? gym : null;
+  const ctx = sessionCtx(day ? day.id : null), on = tripOn(), away = day && day.away ? day.away : on && !gym && (!day || day.savedId) ? { trip:on.id, date:dkey(Date.now()) } : null;
   // hotel sets are few and hard: 1–2 reps short of failure (3–4 in an easier week), not the block's learning-week deload
   if (away){ ctx.intro = false; if (!ctx.easy) ctx.rir = [1, 2]; ctx.away = true; }
   if (rd) applyReady(ctx, rd.level);
   if (fasted(rd)) ctx.fasted = true;
   if (lightOn()){ ctx.light = true; ctx.lighter = true; ctx.rir = ctx.rir.map(v => Math.min(4, v + 2)); }
-  state.active = { id:uid(), dayId: day ? day.id : null, dayName: day ? day.name : "Workout", start:Date.now(), items: day ? day.items.map(it => buildSessionItem(it, ctx)) : [], lastDone:null,
+  state.active = { id:uid(), dayId: day ? day.id : null, dayName: day ? day.name : "Workout", start:Date.now(), items: day ? atGym(gym, () => day.items.map(it => buildSessionItem(it, ctx))) : [], lastDone:null, ...(gym ? { gym } : {}),
     wk: day ? { week:ctx.week, weeks:ctx.weeks, intro:ctx.intro, rir:ctx.rir } : null, ready: rd || null, ...(ctx.light ? { light:true } : {}), ...(ctx.easy && day ? { easy:true } : {}) };
   if (day && day.savedId) state.active.savedId = day.savedId;
   if (away){ state.active.away = away; state.active.wk = null; if (day && day.away) hotelFit(state.active, day, on || trips().find(t => t.id === away.trip)); }
@@ -4688,9 +4793,9 @@ function finishSession(){
     return { ...rest, ...(skip ? { optSkip:true } : {}), sets: it.sets.filter(s => s.done) }; });
   if (!a.items.length){ state.active = null; state.timer = null; save(); showToast("No sets were completed, so nothing was saved."); render(); return; }
   // PRs against everything before this workout
-  const { prs, prk } = sessionPRs(a.items, undefined, !!a.away);
+  const { prs, prk } = sessionPRs(a.items, undefined, !!a.away, gymOf(a));
   const wasDue = blockInfo().due;
-  const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), ...(a.light ? { light:true } : {}), ...(a.easy ? { easy:true } : {}), ...(a.wk && a.wk.intro && !a.away ? { intro:true } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
+  const sess = { id:a.id, dayId:a.dayId, dayName:a.dayName, start:a.start, end:Date.now(), ...(a.ready ? { ready:a.ready } : {}), ...(a.away ? { away:a.away } : {}), ...(gymOf(a) ? { gym:a.gym } : {}), ...(a.light ? { light:true } : {}), ...(a.easy ? { easy:true } : {}), ...(a.wk && a.wk.intro && !a.away ? { intro:true } : {}), items:a.items.map(it => it.target ? { ...it, target:{ w:it.target.w, reps:it.target.reps, kind:it.target.kind, ...(it.target.flag ? { flag:it.target.flag } : {}), ...(it.target.from != null ? { from:it.target.from, fromReps:it.target.fromReps } : {}) } } : it), prs, prk };
   state.sessions.push(sess); state.active = null; state.timer = null; if (sess.away) tripMark(sess);
   // rirT: the reps in reserve this workout was planned at (the week, a rough day, a lighter week), for the effort line
   summary = { ...sess, blockDone: !wasDue && blockInfo().due ? state.block.n : 0, rirT: a.wk && Array.isArray(a.wk.rir) ? a.wk.rir : a.away ? [1, 2] : null };
@@ -5072,7 +5177,7 @@ document.addEventListener("input", e => {
   if (t.dataset.svf){ const sv = state.saved[+t.dataset.i], it = sv && sv.items[+t.dataset.j], v = parseInt(t.value, 10);
     if (it && v > 0){ const k = t.dataset.svf; it[k] = k === "sets" ? Math.min(8, v) : Math.min(50, v); save(); } }
   if (t.dataset.stepx){ const v = parseFloat(t.value.replace(",", ".")); (state.steps || (state.steps = {})); if (t.value.trim() === "" || !(v > 0)) delete state.steps[t.dataset.stepx]; else if (v <= 50) state.steps[t.dataset.stepx] = v; save(); }
-  if (t.dataset.base){ const v = parseFloat(t.value.replace(",", ".")); if (t.value.trim() === "") delete state.base[t.dataset.base]; else if (!isNaN(v) && v >= 0 && v < 1000) state.base[t.dataset.base] = v; save(); }
+  if (t.dataset.base){ const v = parseFloat(t.value.replace(",", ".")); if (t.value.trim() === "") setBase(t.dataset.base, null); else if (!isNaN(v)) setBase(t.dataset.base, v); }
   if (t.dataset.rcw != null && oreach){ oreach[+t.dataset.rcw].cw = t.value; }
   if (t.dataset.rcr != null && oreach){ oreach[+t.dataset.rcr].cr = t.value; }
   if (t.dataset.gtext){ state.goals[t.dataset.gtext] = t.value.slice(0, 600); save(); }

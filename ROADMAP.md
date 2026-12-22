@@ -226,3 +226,11 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - **Timer note** (`state.timer.note`, optional): the dock's small line shows what the muscle really gets, e.g. "Ends 7:24 AM · calves rest ~2:05" (round rest + 20 s switch + the other exercise's set).
 - **Not fixed:** a report that the page sometimes jumps to the bottom while typing. An instrumented pass (redraws and scroll calls while a box is focused: ✓, RIR, add/remove set, timer ±15/Skip/ring, toast, notes) found none in Chromium; likely iPhone Safari keyboard behavior. Waiting on details from the user.
 - **Effort line on the summary** (`effortNote`): the average reps in reserve is judged against what the workout was planned at (`summary.rirT`, from the week's RIR after a rough day or a lighter week; hotel days 1–2; 1–3 when there was no plan). A learning week at 3 RIR now reads "Right on plan for this week (aim 3–4)" instead of "push closer to failure". Each set is judged against its own range (`effortLine`, `planRir`): big barbell lifts keep their 1–2 in a 0–1 week, shared with the target engine. "This week is meant to be easier" shows only on a learning, easier or lighter week.
+
+## Other-gym workouts (engine built, December 2026; UI next)
+
+**Why:** a regular workout at a gym in another city used different machines, and its Smith bench fed home targets, last time, PRs and the 1RM chart. The full plan, the audit of every history reader and the decisions are in `docs/gym-plan.md`.
+- `session.gym` (absent = home) and `state.gyms` (`{ id, name, base }`), both optional. Machine, cable, Smith and plate lifts are compared only within one gym. Free weights and bodyweight count everywhere. The workout itself always counts (rotation, block weeks, streak, volume), and training a lift elsewhere isn't a layoff at home.
+- A past workout can be moved to another gym and back with nothing lost (`setSessionGym`).
+- **The 1RM chart changed (`exHistory`):** it now leaves out hotel workouts and other gyms' machines, and adds the machine's starting resistance like every other load calculation. Past numbers for a machine with a starting resistance rise by about that much, on the chart, the "best est. 1RM" tile and the history table.
+- Fixed on the way: "Best day" in the records table included hotel workouts, and a lift only done at a hotel showed −Infinity.

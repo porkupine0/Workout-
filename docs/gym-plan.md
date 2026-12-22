@@ -68,6 +68,94 @@ Every chat:
 - Pushes only to the branch, never main.
 - When done or blocked, sends the coordinator 10 lines or fewer, then archives itself.
 
-## Audit table (chat 1 fills in)
+## Chat 1: built (engine and data)
+
+### How it works
+- `ctxGym()` is the gym whose numbers count right now: the active workout's gym, or null (home). `atGym(gymId, fn)` runs
+  `fn` as if at that gym. `sameGym(session, ex, gym)` is the one filter. `baseOf`, `exposures`, `lastPerf`, `prHistory`,
+  `sessionPRs`, `repRecords` and `exHistory` all follow `ctxGym()` unless told otherwise. Pass **null** for home.
+- `gymDep(ex)`: equipment MA, SM, CA or PL, or `baseLikely(ex)` on something that isn't a free weight. The second half is
+  tighter than the plan: `baseLikely` matches the word "Hammer", so dumbbell Hammer Curls would have been per gym. It still
+  covers landmine and T-bar lifts. PL also covers loose-plate moves (Plate Press, Weighted Crunch), as the plan says.
+- A return visit uses that gym's history. A machine never used there gets `kind:"new"`, no weight and the "New machine" line.
+- `H.trained` on an exposures list holds every date the lift was trained, other gyms included. The layoff rules read it.
+- A picked gym beats an ongoing trip: `startSession(day, rd, gym)` is then a regular workout there, not a hotel one.
+  The trip's own hotel days stay hotel days.
+
+### Stored or derived, after a retro-tag (`setSessionGym`)
+Only `session.gym` and `session.gym0` change, so tagging and then untagging gives back byte-identical data.
+| What | Kind | Decision |
+|---|---|---|
+| Targets, stalls, slides, last time, records tables, 1RM chart, block trends | Derived | Follow the tag at once. |
+| `it.target` (with `flag`) and `it.back` on later home workouts | Stored | Left alone. They record what you were told and did that day. A later `flag` such as "reset" still steers the stall logic, because that lighter day did happen. |
+| `prs` / `prk` on the tagged workout | Stored | Never rewritten. `gym0` remembers the gym they were worked out at ("" = home), and `prsOf(s)` measures the machine lifts again at the new gym. **Read PRs through `prsOf(s)`, never `s.prs`.** |
+| `prs` / `prk` on later home workouts | Stored | Left alone. A record the other gym's numbers hid isn't awarded afterwards, but the records tables are right. |
+| `state.blocks[].best` / `worst` (finished blocks) | Stored | Left alone: a snapshot from when the block ended. "Blocks side by side" is derived and follows. |
+| Targets in a workout already in progress | Stored | Not rebuilt. New exercises added to it use the new history. |
+
+### For chat 2
+- `startSession(day, rd, gymId)`: third argument optional, null = home. An unknown id is treated as home. The callers to
+  pass it from: `rdNever`, `rdSkip`, the ready-check start, `startSaved`, `startEmpty`.
+- `addGym(name)` → id. Reuses a gym with the same name (any case), null for an empty name. Saves.
+- `recentGyms()` → `[{ id, name, base }]`, last used first. `gymById(id)` → gym or null. `gymOf(session)` → id or null.
+- `setSessionGym(sessionId, gymId|null)` → true, or false when refused (hotel workout, unknown gym or workout). Saves and
+  keeps `summary` in step. Does not call `render()`.
+- `setBase(exId, value|null, gymId|null)`, `baseOf(ex, gymId|null)`, `baseKnown(ex, gymId|null)`. With no gym given they use
+  the active workout's gym. The exercise page's field and the ⚙️ card hint already do, but nothing on screen says which gym.
+- `prsOf(session)` → `{ prs, prk }`. The summary and History already use it.
+- `gymDep(ex)`: hide per-gym wording for free weights.
+- `exHistory(id, gymId|null)` → `{ pts, spark, skipped }`. `skipped` has the hotel and other-gym workouts left out
+  (`{ at, sets, pain, away, gym }`), so the page can list or count them. `EX_ELSEWHERE` is the line when nothing is left.
+- The exercise page opened during an other-gym workout shows that gym's numbers. The Progress tab is always home.
+- `esc()` gym names when drawing them.
+
+### Known limits
+- Merge keeps this phone's copy of a workout both devices have, so a gym tag added on the other device is lost.
+- The smallest jump (`state.steps`), "My gym's equipment" and notes aren't per gym.
+- A hotel (`away`) workout can't be turned into an other-gym one.
+- A lighter week done at another gym doesn't restart the home stall count for machine lifts.
+
+### Open question for the user
+Pain marked on a machine at another gym makes that lift lighter only at that gym, as hotel pain already works. Should it
+also make the next home session lighter?
+
+## Audit table
+"Counts" means the site treats an other-gym workout like any other. "Per gym" means gym-dependent lifts only see the same
+gym. Exercises in both groups: free weights always count.
 | Site (function) | Reads | Decision |
 |---|---|---|
+| `lastFirst`, `sideGap` | Which side led, left/right reps | Counts: a side-to-side ratio, not a load |
+| `weekGuess`, `calDefaults` (`calNow`), `cardioIn` | Training days, times, cardio minutes | Counts |
+| `convertUnits` | Every stored weight | All workouts, plus `state.gyms[].base` |
+| `migrate`, `deloadBackfill`, `blockSessions`, `blockInfo`, `weekKey` | Block start, easier-week marks, block weeks | Counts (hotel stays out) |
+| `cleanState` → `gymFix` | Data | Cleans `gyms`, `gym`, `gym0`. A tag whose gym is missing keeps the tag and gets an "Other gym" entry, so it can't leak into home |
+| `snapSummary`, `dailySnap`, `hasData`, backup and setup nudges, `programView` count | Number of workouts | Counts |
+| `restoreFrom` (restore, merge) | Data | Restore keeps gyms. Merge joins them by id, then by name, and re-points incoming tags |
+| `lastPerf` (also `topW`, `overloadHint`, `swapView`, `buildSessionItem`) | Last time | Per gym (`.away` filter kept) |
+| `prHistory`, `sessionPRs`, `repRecords`, live 🏆 badge | Records | Per gym (`.away` split kept) |
+| `exposures` / `exposuresRaw` | Targets, stalls, slides | Per gym. The gym is in the cache key. Dates kept in `H.trained` |
+| `targetForBase`, `splitOf` | Layoff, 6+ weeks, 3–5 week hold | Numbers per gym, gaps from `lastTrained(H)` |
+| `exposuresRaw` learning-week check | "Did it in the last 3 weeks" | Counts the date |
+| `extraOK`, `mateOK`, `finishIssues`, `usualDrop`, `overreach` | `exposures` | Per gym, through `exposures` |
+| `analyzeBlock` (review, `blockCard`, `archiveBlock`, `planNext`) | Block trends, sets, adherence | Loads: home only. Sets per muscle, effort and adherence: count. A lift done only elsewhere isn't listed |
+| `blockCompare` | 1RM and sets per block | 1RM home only, sets count |
+| `fatigueCheck` | Most lifts down, check-ins | Workouts and check-ins count, lift scores per gym |
+| `homeE1`, `tempoGate` | Best home 1RM | Home only |
+| `lastTempo`, `tempoRow`, `hotelFit`, `tripMark` | Hotel only | No change |
+| `tripFresh`, `tripWeeks`, `tripPickUp` | Home workouts around a trip | Counts |
+| `calDue`, `calBias`, `pickCalibration` | Reps-in-reserve check | Counts. Never picks a new machine at another gym |
+| `muscleCall` | Soreness, progress of that workout's lifts | Counts. Each workout is compared within its own gym, and all-new machines aren't read as "no progress" |
+| `fbPanel`, `fbSet`, `sfrOf`, `gasSet`, `gasPattern` | Feedback, gas | Counts (`.away` rule for `fbPanel` kept) |
+| `upNextIdx` (last program day), day cards, `savedPanel` | Rotation, last done | Counts |
+| `historyView`, `summaryView` | List, PRs | All workouts, PRs through `prsOf` |
+| `exHistory` | 1RM chart, history table | Hotel left out, machines per gym, starting resistance added |
+| `exPageView` | "Last done", pain dates | Dates from every workout, numbers per gym |
+| `progressView` | Streak, calendar, volume, sets per muscle | Counts |
+| `progressView` records table | Heaviest, 1RM, best day | Home only. Also fixed: best day included hotel days, and a hotel-only lift showed −Infinity |
+| `doneBefore`, `swapSuggestions`, `planNext` notes | "You've done it" | Counts |
+| `weekSetsText`, `programText`, `readyText`, `painText`, est. time ratio | Claude and time estimates | Counts |
+| `sessText`, `activeText` | Workouts sent to Claude | All, labelled "at another gym" so Claude doesn't compare the weights |
+| `liftsText` | Block lifts for Claude | PRs and stall flags: home only |
+| `plogSave` | Photo log | Saved as home. `setSessionGym` can move it |
+| `startSession`, `finishSession`, `tryFinish` | `.away` and the new `.gym` | Gym set at start and saved at the finish. Feedback, build sets and checks run as at home |
+| `saveHist`, `histPain`, `delSess` | One workout | No change |
