@@ -1839,7 +1839,7 @@ async function addPhoto(file, pose){
 // the analysis runs on the phone (body-scan.js and its pose model, kept for offline use); nothing is uploaded
 // bump when body-scan.js measures differently: photos measured by an older version are measured again on this phone
 const SCAN_V = 3;   // 3: belly depth front-of-belly to lower back (glutes no longer count), median of 5 looks for the joints
-const APP_VER = "2026.11.18";   // shown in Settings: bump with each release so you can tell which version the phone has
+const APP_VER = "2026.12.22";   // shown in Settings: bump with each release so you can tell which version the phone has
 const busy = new Set();
 let scanMod = null;
 function scanner(){ return scanMod || (scanMod = import("./body-scan.js").then(async m => { await m.ready(); return m; }).catch(e => { scanMod = null; throw e; })); }
