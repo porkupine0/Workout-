@@ -775,13 +775,13 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   await p.click(`#empty-gym-${guVegas}`); await p.click('#start-0'); await p.click('#rdStart'); guStart.reset = await p.evaluate(() => emptyAt.gym === null && !state.active.gym); await guDrop();
   await p.click('#empty-gym-new'); await p.fill('#empty-gym-name', 'Reno'); await p.press('#empty-gym-name', 'Enter'); guStart.enter = await p.evaluate(() => emptyAt.name === null && gymName(emptyAt.gym));
   await p.evaluate(() => { state.askReady = true; addGym('A gym with a very long name indeed'); addGym('Another long gym name here'); render(); });
-  await p.click('#start-0'); guStart.row = await p.$eval('.modal .where', e => [e.offsetHeight, document.documentElement.scrollWidth]); guStart.chips = await p.$$eval('.modal .where .chip', e => e.length);
+  await p.click('#start-0'); guStart.row = await p.$$eval('.modal .where .chip', e => [e.every(x => { const q = x.getBoundingClientRect(), w = x.parentElement; return q.left >= 0 && q.right <= 390 && w.scrollWidth <= w.clientWidth; }), document.documentElement.scrollWidth]); guStart.chips = await p.$$eval('.modal .where .chip', e => e.length);
   await p.click('#rdClose'); await p.evaluate(() => { state.askReady = false; }); await p.click('#start-0'); guStart.picked = await p.textContent('.modal .where .chip >> nth=1'); await p.click('.modal .where .chip >> nth=1'); await p.click('#rdSkip'); guStart.skip = await guAct(); await guDrop();
   await p.evaluate(() => { state.askReady = true; }); await p.click('#start-0'); await p.click('#rd-gym-new'); await p.fill('#rd-gym-name', 'Vegas'); await p.click('#rdNever'); guStart.never = await guAct(); await guDrop();
   await p.evaluate(() => { state.trips = [{ id:'t', from:dkey(Date.now()), to:dkey(Date.now()), kit:{ ...KIT_DEF }, plan:[] }]; render(); }); guStart.trip = await p.textContent('#empty-gym-home');
   ok(guStart.def === 'true' && guStart.again === 'true' && guStart.typed.gym === 'Vegas' && guStart.home.gym === null && guStart.homeLabel === 0 && /Vegas/.test(guStart.label) && /New machine: pick a weight/.test(guStart.hint), 'gym screens: Home is the default, a new gym can be named at start, and the workout names it', JSON.stringify({ ...guStart, hint:'' }));
   ok(guStart.empty.gym === 'Vegas' && guStart.emptyHome.gym === null && guStart.enter === 'Reno' && guStart.skip.gym === guStart.picked && guStart.chips === 5 && guStart.never.gym === 'Vegas' && guStart.reset && /Trip/.test(guStart.trip), 'gym screens: empty, skip and never-ask starts carry the gym', JSON.stringify({ ...guStart, hint:'' }));
-  ok(guStart.row[0] < 56 && guStart.row[1] <= 390, 'gym screens: the Where row stays one line at 390 px', JSON.stringify(guStart.row));
+  ok(guStart.row[0] && guStart.row[1] <= 390, 'gym screens: every Where chip, "+ Other gym" too, is on screen at 390 px without a swipe', JSON.stringify(guStart.row));
   // moving a past workout from History, and back
   await guDay(); const guIds = await p.evaluate(() => { const { SM, mk, set } = __G, aw = { away:{ trip:'x', date:'2026-01-01' } };
     set([mk('h', 3, SM, [[140,10],[140,9],[140,8]]), mk('t', 2, SM, [[60,10]], aw), mk('v', 1, SM, [[160,9],[160,8],[160,8]])]); state.tab = 'history'; save(); render(); return { SM, raw:JSON.stringify(state.sessions) }; });
@@ -804,6 +804,26 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   await p.evaluate(() => { state.active.items.forEach(it => it.sets.forEach(q => { q.w = '100'; q.r = '10'; q.done = true; })); finishSession(); });
   const guSum = await p.textContent('#sumGym'); await p.click('#closeSummary'); await p.click('#tab-history'); const guRow = await p.textContent('#gt-1');
   ok(/At Vegas/.test(guSum) && /At Vegas/.test(guRow), 'gym screens: the summary and History name the other gym', JSON.stringify([guSum, guRow]));
+  // review fixes: a workout started by the coach or from a photo keeps the gym picked under "Where?"
+  await guDay(); const guVia = await p.evaluate(() => { const { SM } = __G, g = addGym('Vegas'), out = {};
+    emptyAt.gym = g; coach = { day:0, mode:'day', res:{ title:'', reply:'ok', changes:[], missing:[], items:[{ ex:SM, sets:3, lo:8, hi:12, rest:90 }] } }; coachApply(); out.coach = [state.active.gym === g, state.active.items[0].target.kind, emptyAt.gym]; state.active = null;
+    emptyAt.gym = g; plog = { day:0, title:'', date:dkey(Date.now()), res:cleanPhoto({ done:false, exercises:[{ name:'Smith Machine Bench Press', sets:[{ reps:10 }] }] }) }; plogStart(); out.photo = [state.active.gym === g, state.active.items[0].target.kind]; state.active = null; plog = null;
+    coach = { day:0, mode:'day', res:{ title:'', reply:'ok', changes:[], missing:[], items:[{ ex:SM, sets:3, lo:8, hi:12, rest:90 }] } }; coachApply(); out.home = ['gym' in state.active, state.active.items[0].target.w]; state.active = null; out.drew = !rescued; return out; });
+  ok(guVia.coach.join() === 'true,new,' && guVia.photo.join() === 'true,new' && guVia.home.join() === 'false,140' && guVia.drew, 'gyms: a coach or photo start keeps the picked gym, and is home without one', JSON.stringify(guVia));
+  // Claude's block review reads home numbers even during a workout at another gym; first time at home on a lift done elsewhere says so
+  const guRev = await p.evaluate(() => { const { SM, mk, set, reset } = __G, out = {}; reset(); const g = addGym('Vegas'), pain = mk('a', 3, SM, [[140,10,2]]); pain.items[0].sets[0].rir = 2;
+    set([pain, mk('b', 2, SM, [[145,10]]), mk('v', 1, SM, [[160,9]], { gym:g })]); state.block = { id:'k', n:1, start:Date.now() - 6*__G.W, weeks:6, intro:false, scheme:0 };
+    const h = liftsText(analyzeBlock()); startSession(null, undefined, g); out.rev = liftsText(analyzeBlock()) === h && /2.0 reps in reserve/.test(h); state.active = null;
+    set([mk('v', 1, SM, [[160,9]], { gym:g })]); state.days = [{ id:'d1', name:'Day', items:[{ ex:SM, sets:3, lo:8, hi:12 }] }]; startSession(state.days[0]); out.first = /First time on this one at your home gym/.test(sessionView()); state.active = null; return out; });
+  ok(guRev.rev && guRev.first, 'gyms: the block review stays on home numbers mid-workout, and a first home machine says so', JSON.stringify(guRev));
+  // renaming a gym keeps its id, numbers and workouts; a merge gives a nameless gym its real name
+  await p.evaluate(() => { const { SM, mk, set, reset } = __G; reset(); const g = addGym('Las Vgas'); addGym('Reno'); setBase(SM, 20, g); set([mk('v', 1, SM, [[160,9]], { gym:g })]); state.tab = 'program'; render(); });
+  const guRen = {}, guId = await p.evaluate(() => state.gyms[0].id), guAsk = async v => { p.once('dialog', d => v == null ? d.dismiss() : d.accept(v)); await p.$eval(`#gr-${guId}`, e => e.click()); return p.evaluate(() => state.gyms.map(q => q.name).join()); };
+  guRen.set = await p.$$eval('#gymList .chip', e => e.length); guRen.cancel = await guAsk(null); guRen.blank = await guAsk('  '); guRen.taken = await guAsk('RENO'); guRen.ok = await guAsk('Las <b>Vegas');
+  Object.assign(guRen, await p.evaluate(async () => { const { SM, mk, reset } = __G, id = state.gyms[0].id, o = { keep:gymOf(state.sessions[0]) === id && baseOf(exById(SM), id) === 20 && !!gymById(id) }, file = JSON.stringify({ data:{ ...state, timer:null } });
+    reset(); state.sessions = [mk('z', 3, SM, [[150,9]], { gym:id })]; gymFix(state); o.was = state.gyms[0].name; await restoreFrom(file, 'history', true); o.merged = state.gyms.map(q => q.name).join(); return o; }));
+  ok(guRen.set === 2 && guRen.cancel === 'Las Vgas,Reno' && guRen.blank === guRen.cancel && guRen.taken === guRen.cancel && guRen.ok === 'Las bVegas,Reno' && guRen.keep, 'gym screens: a gym can be renamed in Settings, never to a blank or taken name', JSON.stringify(guRen));
+  ok(guRen.was === 'Other gym' && guRen.merged === 'Las bVegas,Reno', "gyms: a merge brings a nameless gym's real name", JSON.stringify(guRen));
   await p.evaluate(() => { __G.reset(); ready = null; exPage = null; tagAt = null; state.tab = 'train'; render(); });
   ok(errs.length === 0, 'no page errors', errs.join('\n'));
   // damaged saved data: rescue screen, and the stored data is not overwritten

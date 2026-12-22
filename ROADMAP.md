@@ -227,7 +227,7 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - **Not fixed:** a report that the page sometimes jumps to the bottom while typing. An instrumented pass (redraws and scroll calls while a box is focused: ✓, RIR, add/remove set, timer ±15/Skip/ring, toast, notes) found none in Chromium; likely iPhone Safari keyboard behavior. Waiting on details from the user.
 - **Effort line on the summary** (`effortNote`): the average reps in reserve is judged against what the workout was planned at (`summary.rirT`, from the week's RIR after a rough day or a lighter week; hotel days 1–2; 1–3 when there was no plan). A learning week at 3 RIR now reads "Right on plan for this week (aim 3–4)" instead of "push closer to failure". Each set is judged against its own range (`effortLine`, `planRir`): big barbell lifts keep their 1–2 in a 0–1 week, shared with the target engine. "This week is meant to be easier" shows only on a learning, easier or lighter week.
 
-## Other-gym workouts (built, December 2026; review next)
+## Other-gym workouts (built and reviewed, December 2026)
 
 **Why:** a regular workout at a gym in another city used different machines, and its Smith bench fed home targets, last time, PRs and the 1RM chart. The full plan, the audit of every history reader and the decisions are in `docs/gym-plan.md`.
 - `session.gym` (absent = home) and `state.gyms` (`{ id, name, base }`), both optional. Machine, cable, Smith and plate lifts are compared only within one gym. Free weights and bodyweight count everywhere. The workout itself always counts (rotation, block weeks, streak, volume), and training a lift elsewhere isn't a layoff at home.
@@ -235,4 +235,6 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - **The 1RM chart changed (`exHistory`):** it now leaves out hotel workouts and other gyms' machines, and adds the machine's starting resistance like every other load calculation. Past numbers for a machine with a starting resistance rise by about that much, on the chart, the "best est. 1RM" tile and the history table.
 - Fixed on the way: "Best day" in the records table included hotel workouts, and a lift only done at a hotel showed −Infinity.
 - **Screens:** a "Where?" row on the check-in and above "Start an empty workout" (Home by default, the 3 last-used gyms, "+ Other gym"). The active workout, summary and History name the gym. History rows move a past workout ("📍 At another gym?"). The exercise page has a starting resistance per gym for machines done there, and both 1RM charts say how many workouts they leave out.
-- **Not built:** renaming or deleting a gym, and switching gyms mid-workout (finish, then move it in History).
+- **Renaming a gym:** Program → Settings → Other gyms. Its workouts and numbers stay with it.
+- **Review:** the version before this feature and the new one gave the same targets, records and pages on 250 random histories, at home and on hotel days. Fixed: a coach or photo start ignored the picked gym, and Claude's block review read the other gym's numbers when opened mid-workout there.
+- **Not built:** deleting a gym, and switching gyms mid-workout (finish, then move it in History).

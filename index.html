@@ -203,9 +203,9 @@ body:has(#app input:focus) .timer .tb, body:has(#app input:focus) .timer .lbl{di
 .scrollchips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
 .scrollchips .chip{white-space:nowrap;flex:none}
 .where{display:flex;align-items:center;gap:8px;min-width:0}
-.where .gl{flex:none}
-.where .chip{padding:7px 10px}
-.where .scrollchips{flex:1;min-width:0;padding:3px}
+.where .gl{flex:none;align-self:flex-start;line-height:36px}
+.where .chip{padding:7px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.where .chips{flex:1;min-width:0}
 .where input[type=text]{flex:1;min-width:0}
 .where button:not(.chip){flex:none}
 .baserow input[type=text]{width:150px;flex:none}
@@ -614,6 +614,12 @@ function addGym(name){
   const have = state.gyms.find(g => g.name.toLowerCase() === n.toLowerCase()); if (have) return have.id;
   const g = { id:uid(), name:n, base:{} }; state.gyms.push(g); save(); return g.id;
 }
+// true, or why not: "empty", or "taken" when another gym already has that name
+function renameGym(id, name){
+  const g = gymById(id), n = cleanName(name, 40); if (!g || !n) return "empty";
+  if (state.gyms.some(q => q !== g && q.name.toLowerCase() === n.toLowerCase())) return "taken";
+  g.name = n; save(); return true;
+}
 // other gyms, the one you trained at last first
 function recentGyms(){
   const at = {}; state.sessions.forEach(s => { const g = gymOf(s); if (g) at[g] = Math.max(at[g] || 0, s.end); });
@@ -650,11 +656,11 @@ const whereOf = w => w === "rd" ? ready && (ready.at || (ready.at = { gym:null, 
 // the gym to start at; a name typed but not yet added counts, so tapping Start can't quietly log it at home
 const gymAt = at => at ? (at.name != null && addGym(at.name)) || at.gym : null;
 // sel: the gym shown as picked (null = home); R: the gyms to offer; home: what "not another gym" is called here
-function whereRow(w, at, sel, R, home, wrap){
+function whereRow(w, at, sel, R, home){
   const lbl = w === "tag" ? "" : `<span class="gl">Where?</span>`;
   if (at.name != null) return `<div class="where">${lbl}<input type="text" id="${w}-gym-name" data-gymname="${w}" value="${esc(at.name)}" placeholder="Gym name" maxlength="40" autocomplete="off" aria-label="New gym's name"><button class="small" data-act="gymAdd" data-w="${w}" id="${w}-gym-add">Add</button><button class="small ghost" data-act="gymCancel" data-w="${w}" id="${w}-gym-cancel" aria-label="Cancel new gym">✕</button></div>`;
   const chip = (id, label) => `<button class="chip" data-act="gymPick" data-w="${w}" data-g="${esc(id)}" id="${w}-gym-${esc(id) || "home"}" aria-pressed="${(sel || "") === id}">${label}</button>`;
-  return `<div class="where">${lbl}<div class="${wrap ? "chips" : "scrollchips"}">${chip("", home)}${R.map(g => chip(g.id, esc(g.name))).join("")}<button class="chip" data-act="gymNew" data-w="${w}" id="${w}-gym-new">+ Other gym</button></div></div>`;
+  return `<div class="where">${lbl}<div class="chips">${chip("", home)}${R.map(g => chip(g.id, esc(g.name))).join("")}<button class="chip" data-act="gymNew" data-w="${w}" id="${w}-gym-new">+ Other gym</button></div></div>`;
 }
 // at the start of a workout: the 3 gyms you trained at last (older ones: type the name). During a trip, a hotel or
 // saved start without a gym is a travel workout, so the first chip says so.
@@ -667,7 +673,7 @@ function startWhere(w, travel){
 function gymTagRow(s, i){
   if (s.away) return "";
   const g = gymOf(s), open = tagAt && tagAt.sid === s.id;
-  return `<button class="small ghost" data-act="gymTag" data-sid="${esc(s.id)}" id="gt-${i}" aria-expanded="${!!open}" style="align-self:flex-start;max-width:100%">📍 ${g ? `At ${esc(gymName(g))} · change` : "At another gym?"}</button>${open ? `<div id="tagBox" style="display:flex;flex-direction:column;gap:6px">${whereRow("tag", tagAt, g, recentGyms(), "Home", true)}<p class="hint" style="font-size:0.735rem">Where was this one? Machine, cable, Smith and plate weights are only compared within the same gym. Barbells and dumbbells count everywhere.</p></div>` : ""}`;
+  return `<button class="small ghost" data-act="gymTag" data-sid="${esc(s.id)}" id="gt-${i}" aria-expanded="${!!open}" style="align-self:flex-start;max-width:100%">📍 ${g ? `At ${esc(gymName(g))} · change` : "At another gym?"}</button>${open ? `<div id="tagBox" style="display:flex;flex-direction:column;gap:6px">${whereRow("tag", tagAt, g, recentGyms(), "Home")}<p class="hint" style="font-size:0.735rem">Where was this one? Machine, cable, Smith and plate weights are only compared within the same gym. Barbells and dumbbells count everywhere.</p></div>` : ""}`;
 }
 function moveSession(sid, g){
   const s = state.sessions.find(x => x.id === sid), was = s ? gymOf(s) : null;
@@ -2429,7 +2435,7 @@ async function restoreFrom(text, tab, merge){
     // gyms: by id, then by name (the same gym added on both devices), and the workouts coming in follow
     gymFix(next); gymFix(data); if (!next.gyms) next.gyms = []; const gmap = {};
     (data.gyms || []).forEach(g => { const nm = g.name.toLowerCase(), mine = next.gyms.find(q => q.id === g.id) || (nm !== "other gym" && next.gyms.find(q => q.name.toLowerCase() === nm));
-      if (!mine){ next.gyms.push(g); return; } gmap[g.id] = mine.id; mine.base = { ...g.base, ...mine.base }; });
+      if (!mine){ next.gyms.push(g); return; } gmap[g.id] = mine.id; if (mine.name === "Other gym") mine.name = g.name; mine.base = { ...g.base, ...mine.base }; });
     newS.forEach(x => ["gym","gym0"].forEach(k => { if (own(gmap, x[k])) x[k] = gmap[x[k]]; }));
     next.sessions = [...next.sessions, ...newS].sort((a, b) => a.end - b.end);
     const ids = new Set(next.custom.map(c => c.id)); (data.custom || []).forEach(c => { if (!ids.has(c.id)) next.custom.push(c); });
@@ -2768,7 +2774,7 @@ function sessionView(){
         <div class="iconbtns"><button id="swap-${xi}" data-act="swap" data-x="${xi}" aria-label="Swap ${esc(ex.n)}">⇄ Swap</button><button id="up-${xi}" data-act="sxUp" data-x="${xi}" aria-label="Move ${esc(ex.n)} up" ${ssAtEdge(a.items, xi, -1)?"disabled":""}>↑</button><button id="rm-${xi}" data-act="sxRm" data-x="${xi}" aria-label="Remove ${esc(ex.n)}">${confirmKey==="sxrm"+xi?"Remove?":"✕"}</button></div></div>
       ${note ? `<div class="notepre">📝 ${esc(note)}</div>` : ""}
       ${it.coachNote ? `<div class="notepre">🤖 ${esc(it.coachNote)}</div>` : ""}
-      ${last ? `<div class="prev num">Last time (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">${ctxGym() && gymDep(ex) && doneBefore(it.ex) ? "First time on this one at this gym." : "First time logging this one."}</div>`}
+      ${last ? `<div class="prev num">Last time (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">${gymDep(ex) && (ctxGym() ? doneBefore(it.ex) : exposures(it.ex).trained.length) ? `First time on this one at ${ctxGym() ? "this" : "your home"} gym.` : "First time logging this one."}</div>`}
       ${it.target ? targetLine(it, ex) : hint ? `<span class="hintup">${hint}</span>` : ""}
       ${tempoRow(it, ex, xi)}
       ${whys.length ? `<details class="why" id="why-${esc(it.ex)}-${xi}"><summary>ⓘ Why today${it.fbAdj > 0 || it.extra ? ": one extra set" : it.fbAdj < 0 ? ": one set fewer" : ""}</summary>${whys.map(w => `<p class="hint" style="font-size:0.735rem;margin:0">${w}</p>`).join("")}</details>` : ""}
@@ -3120,6 +3126,7 @@ function settingsView(){
     <div><span style="font-weight:600">When I swap an exercise</span><div class="chips" style="margin-top:8px">${[["ask","Ask me each time"],["today","Just today"],["always","Update my program"]].map(([k,l])=>`<button class="chip" data-act="swapMode" data-v="${k}" id="sm-${k}" aria-pressed="${state.swapMode===k}">${l}</button>`).join("")}</div></div>
     <div><span style="font-weight:600">Check in on how I feel before workouts</span><div class="chips" style="margin-top:8px"><button class="chip" data-act="askReady" data-v="1" id="ar-on" aria-pressed="${!!state.askReady}">On</button><button class="chip" data-act="askReady" data-v="0" id="ar-off" aria-pressed="${!state.askReady}">Off</button></div></div>
     <div><span style="font-weight:600">Barbell weight</span><div class="chips" style="margin-top:8px">${(U() === "kg" ? [20, 15] : [45, 35]).map(v => `<button class="chip" data-act="bar" data-v="${v}" id="bar-${v}" aria-pressed="${state.bar===v}">${v} ${U()}</button>`).join("")}</div><p class="hint" style="margin-top:6px">Used for warm-ups and the plates-per-side helper.</p></div>
+    ${state.gyms.length ? `<div id="gymList"><span style="font-weight:600">Other gyms</span><div class="chips" style="margin-top:8px">${recentGyms().map(g => `<button class="chip" data-act="gymRename" data-g="${esc(g.id)}" id="gr-${esc(g.id)}" aria-label="Rename ${esc(g.name)}">✏️ ${esc(g.name)}</button>`).join("")}</div><p class="hint" style="margin-top:6px">Tap a gym to rename it. Its workouts and numbers stay with it.</p></div>` : ""}
     <div class="ok" style="font-weight:600">${offlineReady ? "✓ Works offline: the app is saved on this phone and opens without internet. " : ""}Everything you log, photos included, is saved on this phone, not online.${homeTip()}</div>
     <div class="btnrow"><button data-act="copyBackup" id="copyBackup">📋 Copy backup</button><button data-act="downloadBackup" id="downloadBackup">⬇️ Save backup file</button></div>
     <p class="hint">${state.lastBackup ? `Last backup ${agoTxt(state.lastBackup)}.` : "No backup saved yet."} The file includes your progress photos${photos().length ? ` (${plural(photos().length, "photo")})` : ""}; copied text doesn't.</p>
@@ -4167,7 +4174,7 @@ function coachApply(){
     coach = null; save(); showToast("Workout updated."); render(); window.scrollTo(0, 0); return;
   }
   const day = c.day >= 0 ? state.days[c.day] : null;
-  startSession(day ? { id:day.id, name:day.name, items:[] } : null);
+  startSession(day ? { id:day.id, name:day.name, items:[] } : null, undefined, gymAt(emptyAt));   // the gym picked under "Where?"
   const a = state.active, ctx = sessionCtx(a.dayId);
   if (!day) a.dayName = c.res.title || "Workout";
   a.items = c.res.items.map(it => mk(it, ctx)); a.coach = c.res.reply;
@@ -4240,7 +4247,8 @@ function interviewText(){
     g.love ? `- Exercises they love: "${g.love}". Keep them where they fit and aren't stalled.` : "",
     g.notes ? `- Anything else: "${g.notes}"` : ""].filter(Boolean).join("\n");
 }
-function liftsText(A){
+function liftsText(A){ return atGym(null, () => liftsTextHome(A)); }   // like analyzeBlock: home numbers, even mid-workout at another gym
+function liftsTextHome(A){
   const S = A.S;
   return A.ex.filter(r => LIFT_MUSCLES.includes(r.m)).map(r => {
     const H = exposures(r.id).filter(h => S.some(x => x.end === h.at)), Sh = S.filter(x => sameGym(x, exById(r.id), null)), prs = Sh.filter(x => (prsOf(x).prk || {})[r.id]).length, fl = {};
@@ -4592,7 +4600,7 @@ function plogStart(){
   const p = plog; if (!p || !p.res) return;
   const exs = p.res.exercises.filter(e => e.sets.length); if (!exs.length) return;
   const ids = plogIds(exs), day = p.day >= 0 ? state.days[p.day] : null, fresh = !state.active;
-  if (fresh) startSession(day ? { id:day.id, name:day.name, items:[] } : null);
+  if (fresh) startSession(day ? { id:day.id, name:day.name, items:[] } : null, undefined, gymAt(emptyAt));
   const a = state.active, ctx = sessionCtx(a.dayId);
   if (fresh) a.dayName = p.title.trim() || (day ? day.name : "Workout");
   const items = exs.map((e, i) => { const x = exById(ids[i]), reps = plRepsOf(e), D = DEFAULTS[klass(x)];
@@ -4886,6 +4894,8 @@ document.addEventListener("click", e => {
       if (!id){ showToast("Type the gym's name first."); render(); break; }
       if (w === "tag"){ moveSession(at.sid, id); break; }
       at.gym = id; at.name = null; render(); break; }
+    case "gymRename": { const g = gymById(b.dataset.g); if (!g) break; const v = window.prompt("Rename this gym", g.name); if (v == null) break; const ok = renameGym(g.id, v);
+      showToast(ok === true ? `Renamed to ${esc(g.name)}.` : ok === "taken" ? "You already have a gym with that name." : "Type a name for the gym."); render(); break; }
     case "gymTag": tagAt = tagAt && tagAt.sid === b.dataset.sid ? null : { sid:b.dataset.sid, name:null }; render(); break;
     // the check-in starts on typical answers, but never on a fuel answer; with the check-in off, only the fuel question shows
     case "startDay": ready = state.askReady ? { i:+b.dataset.i, a:{ sleep:"730-815", sore:"2", energy:"3" } } : { i:+b.dataset.i, a:{}, fuel:true }; render(); break;

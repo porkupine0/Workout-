@@ -168,9 +168,21 @@ empty-workout "Where?" pick.
 - Typing a new gym's name and tapping Start without "Add" still starts there.
 - During a trip, the first chip for an empty or saved start reads "✈️ Trip", since that start is a travel workout.
 
-### For chat 3
-- Start row: only the 3 last-used gyms get a chip, and with 2 or more gyms "+ Other gym" is a sideways swipe away (the
-  row is one line, as asked).
-- A gym can't be renamed or deleted, so a typo stays. It costs nothing but a chip.
-- A gym added at a start that is then abandoned is kept.
+## Chat 3: review and QA
+Checked by a random comparison of the version before this feature with the new one (250 histories, home and hotel: no
+difference), by moving random workouts between gyms and back (250 histories: identical), and by a click-through at 390 px.
 
+Fixed, each with a test (`guVia`, `guRev`, `guRen`, `guStart.row`):
+- A workout started by the coach or from a photo ignored the gym picked under "Where?" and was logged at home.
+- `liftsText` (the block review sent to Claude) read the other gym's numbers when opened during a workout there. It is now
+  always home, like `analyzeBlock`.
+- A machine only done at another gym said "First time logging this one" at home. It now says it's the first time at your
+  home gym.
+- A merge kept the stand-in name "Other gym" when the backup had the gym's real name.
+- The "Where?" chips wrap, so "+ Other gym" needs no swipe. `renameGym` and Settings → Other gyms rename a gym.
+
+Still open:
+- A gym can't be deleted, and one added at a start that is then abandoned is kept.
+- A gym renamed on one device and merged by name from another (different ids) comes in as a second gym.
+- "Log from a photo" for a past day saves as home. Move it in History.
+- The open question on pain above.
