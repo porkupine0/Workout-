@@ -238,3 +238,12 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - **Renaming a gym:** Program → Settings → Other gyms. Its workouts and numbers stay with it.
 - **Review:** the version before this feature and the new one gave the same targets, records and pages on 250 random histories, at home and on hotel days. Fixed: a coach or photo start ignored the picked gym, and Claude's block review read the other gym's numbers when opened mid-workout there.
 - **Not built:** deleting a gym, and switching gyms mid-workout (finish, then move it in History).
+
+## Starting resistance from a photo (built, December 2026; not yet tried on a real photo)
+
+**Why:** many machines state their starting resistance only on a small sticker, or only in the maker's spec, so it rarely got entered. The plan and the decisions are in `docs/base-photo-plan.md`.
+- **Where:** "📷 Find it with a photo" under the ⚙️ hint in a workout (opens the camera, saves for the gym you're at) and "📷 Find it" beside each starting-resistance field on the exercise page. Gym machines only. Hidden during a hotel workout, so a hotel machine can't set a home number.
+- **What saves by itself:** a number that's really in the sticker's words, or a named brand and model with an https page that the search returned. A guess, a number for one side only, an unconfirmed page or the wrong machine is a one-tap "Use X". A number that's already there (0 counts) is only replaced after asking. Undo is on the result, and under the field until the app is closed or the number changes.
+- **No new saved fields.** The photo and the note about where a number came from are held in memory only (`bfind`, `baseSrc`).
+- **Request (`askBasePhoto`):** `askResearch`'s streamed call with `web_search_20250305`, plus the photo and a `json_schema` answer. Anthropic's docs (opened December 2026) say the pair works, with the JSON in the last text block and no citations, so the app checks the link against the search results itself. `pause_turn` sends the reply back unchanged, up to 5 requests. No model fallback, because older models may refuse the pair.
+- **Not tested:** the live call. Tests mock the SDK, so the first real photo is the true test.
