@@ -1344,14 +1344,49 @@ function fatigueCheck(){
 }
 // ---------- RIR calibration ----------
 // Every couple of weeks, the last set of one machine or cable isolation exercise goes to failure. You guess first how many
-// reps you'd have left at the target; the gap between guess and reality corrects your logged reps in reserve.
+// reps you'd have left at a stopping point; the gap between guess and reality corrects your logged reps in reserve.
+// The stopping point comes from the set you just did, about a quarter under what it says you can do (at least 3 reps), so
+// tired sets don't ask for reps you can't reach. If that set already went to failure there's nothing to learn: no check today.
 const calDue = () => state.calOn !== false && !state.simple && state.sessions.length >= 6 && Date.now() - ((state.calib || []).slice(-1)[0] || { at:0 }).at > 14*dayMs;
-function calBias(){ const c = (state.calib || []).slice(-6); if (c.length < 2) return 0; return Math.max(-2, Math.min(4, Math.round(avg(c.map(x => x.actual - x.guess)) * 2) / 2)); }
+// falling short of the stopping point is fatigue, not a bad guess, so those checks are kept but never counted
+const calUsed = () => (state.calib || []).filter(c => c.actual >= 0);
+function calBias(){ const c = calUsed().slice(-6); if (c.length < 2) return 0; return Math.max(-2, Math.min(4, Math.round(avg(c.map(x => x.actual - x.guess)) * 2) / 2)); }
 function pickCalibration(a, ctx, rd){
   if (!calDue() || ctx.intro || ctx.lighter || (rd && ["rough","recovery","off"].includes(rd.level))) return;
   const ok = a.items.map((it, i) => ({ it, i, x:exById(it.ex) })).filter(({ it, i, x }) => x.t !== "time" && klass(x) === "iso" && ["MA","CA"].includes(x.e) && !isAssisted(x) && !it.ss && !(i > 0 && a.items[i-1].ss) && it.sets.length >= 2 && !(a.gym && it.target && it.target.kind === "new"));   // no guessing game on a machine you're still finding a weight on
   const pick = ok[ok.length - 1]; if (!pick) return;
-  pick.it.cal = true; pick.it.sets[pick.it.sets.length - 1].tag = "F";
+  pick.it.cal = true; calSync(pick.it);
+}
+// Where a calibration stands: "res" checked, "wait" earlier sets to do, "rir" needs the last set's reps in reserve,
+// "zero" that set already went to failure, "ask" ready to guess at `at` reps, "off" nothing to check
+function calState(it){
+  const had = it.sets.find(q => q.calRes); if (had) return { st:"res", s:had };
+  const k = it.sets.length - 1, s = it.sets[k], L = it.sets.slice(0, k).filter(q => q.tag !== "W" && q.tag !== "D"), p = L[L.length - 1];
+  if (!it.cal || !s || !p) return { st:"off", s };
+  const n = it.sets.indexOf(p) + 1;
+  if (L.some(q => !q.done)) return { st:"wait", s, n };
+  if (p.rir == null) return { st:"rir", s, n };
+  if (p.rir <= 0) return { st:"zero", s, n };
+  // reps that set had in it, moved to this set's weight if it's different
+  const ex = exById(it.ex), w0 = effW(ex, p.w), w1 = effW(ex, s.w); let can = (num(p.r) || 0) + Math.min(4, p.rir);
+  if (w0 && w1 && w0 !== w1) can = rtfAt(e1From(w0, can), w1);
+  const at = can - Math.max(3, Math.ceil(can * .25));
+  return at >= 1 ? { st:"ask", s, n, at } : { st:"off", s };
+}
+// after a set is checked or its RIR changes: tag the check's set F only while there's a check, and drop a guess made for another number
+function calSync(it){
+  if (!it.cal) return;
+  const c = calState(it), on = c.st === "wait" || c.st === "rir" || c.st === "ask"; if (!c.s || c.s.done) return;
+  if (on && !c.s.ct && (!c.s.tag || c.s.tag === "F")){ c.s.tag = "F"; c.s.ct = true; }   // ct: this tag is the app's, so it can take it back
+  else if (!on && c.s.ct){ if (c.s.tag === "F") delete c.s.tag; delete c.s.ct; }
+  if (c.s.guess != null && c.s.guessAt !== c.at){ delete c.s.guess; delete c.s.guessAt; }
+}
+// take back a saved result (an unchecked or removed set). Results from before `at` was kept are matched by their numbers.
+function calUndo(s){
+  const r = s.calRes; if (!r) return;
+  const L = state.calib || [], i = L.map(c => r.id ? c.at === r.id : c.guess === r.guess && c.actual === r.actual).lastIndexOf(true);
+  if (i >= 0) L.splice(i, 1);
+  delete s.calRes; delete s.rir;   // the guess stays, so checking the set again records it again
 }
 function sessionCtx(dayId){ const I = blockInfo(); return { dayId, week:I.week, weeks:I.b.weeks, intro:I.intro, easy:!I.intro && I.week === easyWeekOf(I.b.weeks), rir:effortFor(I.week, I.b.weeks, I.b.intro) }; }
 
@@ -2822,14 +2857,17 @@ function sessionView(){
 }
 
 function calBox(it, ex, xi){
-  const s = it.sets[it.sets.length - 1], tr = calTarget(it);
-  if (s.done && s.calRes) return `<p class="hint" style="font-size:0.765rem">🎯 Calibration: you guessed ${s.calRes.guess} left at ${tr}, and you actually had ${s.calRes.actual}. ${s.calRes.actual - s.calRes.guess >= 2 ? "You're stopping earlier than you think: the app adds the difference when it sets targets." : s.calRes.actual - s.calRes.guess <= -1 ? "You had less in the tank than you thought." : "Good read."}</p>`;
-  if (s.done) return "";
+  const c = calState(it), s = c.s, p = t => `<p class="hint" style="font-size:0.765rem">🎯 ${t}</p>`;
+  if (c.st === "res"){ const r = s.calRes, d = r.actual - r.guess, tr = r.n || (it.target && it.target.reps && num(it.target.reps[it.sets.indexOf(s)])) || it.hi || 12;
+    if (r.actual < 0) return p(`Calibration not counted: you ended under ${tr} reps, which is tiredness, not a bad guess. Your targets don't change.`);
+    return p(`Calibration: you guessed ${r.guess} left at ${tr}, and you actually had ${r.actual}. ${d >= 2 ? "You're stopping earlier than you think: the app adds the difference when it sets targets." : d <= -1 ? "You had less in the tank than you thought." : "Good read."}`); }
+  if (c.st === "off" || s.done) return "";
+  if (c.st === "zero") return p(`No calibration today: set ${c.n} already went to failure. It'll come up in another workout.`);
   return `<div class="panel" style="background:var(--surface-2);gap:6px;padding:10px"><b style="font-size:0.824rem">🎯 Calibration set: your last set goes to failure</b>
-    <span class="hint" style="font-size:0.765rem">Before you start it, guess: if you stopped at ${tr} reps, how many more could you do? Then keep going until you can't, and log every rep. It keeps your reps-in-reserve honest.</span>
-    <div class="chips">${[0,1,2,3,4,5].map(v => `<button class="chip" data-act="calGuess" data-x="${xi}" data-v="${v}" id="cal-${xi}-${v}" aria-pressed="${s.guess === v}">${v === 5 ? "5+" : v}</button>`).join("")}</div></div>`;
+    ${c.st === "ask" ? `<span class="hint" style="font-size:0.765rem">Before you start it, guess: if you stopped at <b>${c.at} reps</b>, how many more could you do? Then keep going until you can't, and log every rep. It keeps your reps-in-reserve honest.</span>
+    <div class="chips">${[0,1,2,3,4,5].map(v => `<button class="chip" data-act="calGuess" data-x="${xi}" data-v="${v}" id="cal-${xi}-${v}" aria-pressed="${s.guess === v}">${v === 5 ? "5+" : v}</button>`).join("")}</div>`
+    : `<span class="hint" style="font-size:0.765rem">${c.st === "rir" ? `Tap how many reps you had left (RIR) on set ${c.n}, and your question shows up here.` : `After set ${c.n}, you'll guess how many reps you have left. If set ${c.n} goes to failure, this is skipped.`}</span>`}</div>`;
 }
-const calTarget = it => { const r = it.target && it.target.reps ? num(it.target.reps[it.sets.length - 1]) : 0; return r || it.hi || 12; };
 function targetLine(it, ex){
   const t = it.target, n = it.targetSets || t.reps.length, reps = t.reps.slice(0, n).some(r => r !== "" && r != null) ? t.reps.slice(0, n) : [`${it.lo || 8}–${it.hi || 12}`];   // no rep target: show the range
   const grp = t.ws && t.ws.length && t.kind !== "new" && ex.t !== "time" ? reps.map((r, k) => [t.ws[k] != null ? t.ws[k] : t.ws[t.ws.length - 1], r]).reduce((g, [w, r]) => { const L = g[g.length - 1]; if (L && L.w === w) L.r.push(r); else g.push({ w, r:[r] }); return g; }, []) : null;
@@ -3292,11 +3330,11 @@ function progressView(){
     return { id, ex, as, top, topR:Math.max(0, ...P.filter(q => q.w === top).map(q => q.r)), e1, day:bestDay ? dayLabel(ex, bestDay).replace("Best day: ", "") : "–" };
   }).filter(Boolean)).sort((a, b) => (b.e1 || 0) - (a.e1 || 0) || a.ex.n.localeCompare(b.ex.n));
   const prList = recs.map(r => [r.id]);
-  const cl = state.calib || [], cb = calBias();
+  const cl = state.calib || [], cu = calUsed().length, cb = calBias();
   const calCard = `<div class="panel" style="gap:8px"><div class="row"><h3 class="grow">🎯 Reps-in-reserve check</h3><button class="chip" data-act="calToggle" id="calToggle" aria-pressed="${state.calOn !== false}">${state.calOn !== false ? "On" : "Off"}</button></div>
-    <span class="hint">About every 2 weeks, the last set of one machine or cable isolation exercise goes to failure after you guess how many reps you had left. Most people have more left than they think.</span>
-    ${cl.length ? `<p class="hint">${cl.length >= 2 ? (cb >= 1 ? `On average you have about <b>${fmtSets(cb)} more reps</b> than you log. The app adds that when it sets weights.` : cb <= -1 ? `On average you have about ${fmtSets(-cb)} fewer reps than you log. The app takes that into account.` : "Your guesses are on the money.") : "One check so far. The app starts adjusting after two."}</p>
-      <p class="hint" style="font-size:0.735rem">${cl.slice(-5).reverse().map(c => `${esc(exById(c.ex).n)}: guessed ${c.guess}, had ${c.actual}`).join(" · ")}</p>` : `<p class="hint">No checks yet. The first one comes up in a workout soon.</p>`}</div>`;
+    <span class="hint">About every 2 weeks, the last set of one machine or cable isolation exercise goes to failure after you guess how many reps you had left. It's skipped on days the set before it already went to failure. Most people have more left than they think.</span>
+    ${cl.length ? `<p class="hint">${cu >= 2 ? (cb >= 1 ? `On average you have about <b>${fmtSets(cb)} more reps</b> than you log. The app adds that when it sets weights.` : cb <= -1 ? `On average you have about ${fmtSets(-cb)} fewer reps than you log. The app takes that into account.` : "Your guesses are on the money.") : `${cu ? "One check counts" : "No checks count"} so far. The app starts adjusting after two.`}</p>
+      <p class="hint" style="font-size:0.735rem">${cl.slice(-5).reverse().map(c => `${esc(exById(c.ex).n)}: guessed ${c.guess}, ${c.actual < 0 ? "too tired to count" : `had ${c.actual}`}`).join(" · ")}</p>` : `<p class="hint">No checks yet. The first one comes up in a workout soon.</p>`}</div>`;
   const prTable = calCard + `<div class="panel"><h3>Personal records</h3>${recs.length?`<div class="tablewrap"><table class="st"><thead><tr><th>Exercise</th><th>Heaviest</th><th>Est. 1RM</th><th>Best day</th></tr></thead><tbody>${recs.map(r=>`<tr><td>${esc(r.ex.n)}</td>${r.ex.t==="time"?`<td>${fmtTime(r.hold)} hold</td><td>–</td><td>–</td>`:`<td>${r.as?(r.top?`${+r.top.toFixed(1)} assist`:"no assist"):r.top?`${loaded(r.ex)?"":"+"}${+r.top.toFixed(1)}`:"BW"}×${r.topR}</td><td>${r.e1?Math.round(r.e1):"–"}</td><td>${r.day}</td>`}</tr>`).join("")}</tbody></table></div><p class="hint">Est. 1RM is your estimated one-rep max from the Epley formula, using sets of 15 reps or fewer. Best day is the most weight you've moved on that exercise in one workout (total reps for bodyweight and assisted moves). Warm-ups never count. Pick an exercise below to see its rep records.</p>`:`<p class="hint">Log some sets to start tracking records.</p>`}</div>`;
   // exercise detail
   const done = [...new Set(S.flatMap(s => s.items.filter(it=>it.sets.some(x=>x.done)).map(it=>it.ex)))].sort((a,b)=>exById(a).n.localeCompare(exById(b).n));
@@ -5095,7 +5133,8 @@ document.addEventListener("click", e => {
     case "lightGo": state.light = { start:Date.now(), until:Date.now() + 7*dayMs }; save(); render(); showToast("Lighter week on. Your next 7 days of workouts are set up lighter."); break;
     case "lightEnd": state.light.until = Date.now(); save(); render(); break;
     case "fatigueLater": state.fatigueSnooze = Date.now() + 5*dayMs; save(); render(); break;
-    case "calGuess": { const it = state.active.items[x], s = it.sets[it.sets.length - 1]; s.guess = +b.dataset.v; save(); render(); break; }
+    case "calGuess": { const it = state.active.items[x], c = calState(it), v = +b.dataset.v; if (c.st !== "ask") break;
+      if (c.s.guess === v && c.s.guessAt === c.at){ delete c.s.guess; delete c.s.guessAt; } else { c.s.guess = v; c.s.guessAt = c.at; } save(); render(); break; }
     case "buildToggle": state.buildOn = state.buildOn === false; save(); render(); break;
     case "calToggle": state.calOn = state.calOn === false; save(); render(); break;
     case "rdStart": { const r = ready; ready = null; const day = r.saved ? savedDay(r.saved) : state.days[r.i];
@@ -5155,13 +5194,14 @@ document.addEventListener("click", e => {
       save(); render(); showToast(on ? `${ex.n}: tracking which side you start with.` : `${ex.n}: both sides together.`); break; }
     case "done": {
       const it = state.active.items[x], s = it.sets[+b.dataset.s];
-      if (s.done){ s.done = false; s.pr = false; s.rest = null; save(); render(); break; }
+      if (s.done){ s.done = false; s.pr = false; s.rest = null; calUndo(s); calSync(it); save(); render(); break; }
       const ex = exById(it.ex);
       if (isUni(ex) && !it.first){ const sg = sideGap(it.ex), lf = lastFirst(it.ex); if (sg && sg.gap >= .08) it.first = sg.weak; else if (lf) it.first = lf.side === "L" ? "R" : "L"; }
-      if (it.cal && +b.dataset.s === it.sets.length - 1 && !s.done){
-        if (s.guess != null && num(s.r)){ const actual = num(s.r) - calTarget(it); s.calRes = { guess:s.guess, actual }; s.rir = 0; (state.calib || (state.calib = [])).push({ at:Date.now(), ex:it.ex, guess:s.guess, actual });
-          setTimeout(() => showToast(`🎯 You guessed ${s.guess} left, you had ${actual}.`), 900); }
-        else if (s.guess == null) setTimeout(() => showToast("Calibration skipped: tap your guess before the set next time."), 900);
+      const cal = it.cal ? calState(it) : null;
+      if (cal && cal.st === "ask" && cal.s === s && num(s.r)){
+        if (s.guess != null && s.guessAt === cal.at){ const actual = num(s.r) - cal.at, id = Date.now(); s.calRes = { id, guess:s.guess, actual, n:cal.at }; s.rir = 0; (state.calib || (state.calib = [])).push({ at:id, ex:it.ex, guess:s.guess, actual });
+          setTimeout(() => showToast(actual < 0 ? "🎯 Not counted: you ended under the stopping point, so that's tiredness." : `🎯 You guessed ${s.guess} left, you had ${actual}.`), 900); }
+        else { const moved = s.guess != null; delete s.guess; delete s.guessAt; setTimeout(() => showToast(moved ? "Calibration skipped: the weight changed after your guess." : "Calibration skipped: tap your guess before the set next time."), 900); }
       }
       if (ex.t === "time" ? !parseTime(s.r) : !num(s.r)){ showToast(ex.t==="time" ? "Enter the time first, like 0:45." : "Enter your reps first."); render(); break; }
       s.done = true; s.ts = Date.now();
@@ -5175,6 +5215,7 @@ document.addEventListener("click", e => {
       // prefill the next set with this set's numbers if it's empty
       if (isUni(ex)){ if (s.rl == null) s.rl = s.r; if (s.rr == null) s.rr = s.r; }
       const nx = it.sets[+b.dataset.s + 1]; if (nx && !nx.done){ if (!nx.w) nx.w = s.w; if (!nx.r) nx.r = s.r; }
+      calSync(it);
       const moreLeft = state.active.items.some(q => q.sets.some(z => !z.done));
       const partner = it.ss ? state.active.items[x+1] : null;
       if (partner && partner.sets.some(z => !z.done)){ state.timer = null; showToast(`Superset: go straight to ${exById(partner.ex).n}`); }
@@ -5200,7 +5241,7 @@ document.addEventListener("click", e => {
     case "exOpen": { const it = state.active.items[x]; it.open = !it.open; save(); render(); break; }
     case "tag": { const st = state.active.items[x].sets[+b.dataset.s], order = ["", "W", "D", "F"]; st.tag = order[(order.indexOf(st.tag||"")+1) % 4] || undefined; if (!st.tag) delete st.tag; if (st.tag === "W") delete st.rir; save(); render(); break; }
     case "tempo": { const it = state.active.items[x], adv = tempoAdvice(it.ex); applyTempo(it, { "0":null, p:tempoOf("p", adv.pz), n:tempoOf("n"), b:tempoOf("b", adv.pz) }[b.dataset.v]); save(); render(); break; }
-    case "rir": { const st = state.active.items[x].sets[+b.dataset.s], v = +b.dataset.v; st.rir = st.rir === v ? undefined : v; if (st.rir === undefined) delete st.rir;
+    case "rir": { const st = state.active.items[x].sets[+b.dataset.s], v = +b.dataset.v; st.rir = st.rir === v ? undefined : v; if (st.rir === undefined) delete st.rir; calSync(state.active.items[x]);
       { const y0 = b.getBoundingClientRect().top; save(); render(); const nb = document.getElementById(b.id); if (nb){ const d = nb.getBoundingClientRect().top - y0; if (Math.abs(d) > 1) window.scrollBy(0, d); } }
       // logging RIR on the set you just finished moves on to the next set, like ✓ does; fixing an older set's RIR stays put
       if (st.rir !== undefined && st.done && st.ts === state.active.lastDone) showNextSet(x);
@@ -5217,13 +5258,13 @@ document.addEventListener("click", e => {
     case "ssFixNo": ssFix = null; render(); break;
     case "ssFixApply": { if (ssFix && ssFix.res && ssFix.res.items){ state.days[ssFix.d].items = ssFix.res.items; showToast("Pairs updated. Your next workout uses them."); } ssFix = null; save(); render(); break; }
     case "swapMode": state.swapMode = b.dataset.v; save(); render(); break;
-    case "addSet": { const it = state.active.items[x], l = it.sets[it.sets.length-1]; it.sets.push({ w:l?l.w:"", r:l?l.r:"", done:false }); save(); render(); break; }
+    case "addSet": { const it = state.active.items[x], l = it.sets[it.sets.length-1]; it.sets.push({ w:l?l.w:"", r:l?l.r:"", done:false }); if (l && l.ct && !l.done){ if (l.tag === "F") delete l.tag; delete l.ct; delete l.guess; delete l.guessAt; } calSync(it); save(); render(); break; }
     case "rmWU": { const it = state.active.items[x], si = +b.dataset.s, q = it.sets[si]; if (q && q.tag === "W" && !q.done && it.sets.length > 1){ it.sets.splice(si, 1); if (!it.sets.some(z => z.tag === "W")) delete it.wu; save(); render(); } break; }   // one warm-up is enough some days
-    case "rmSet": { const it = state.active.items[x], drop = () => { if (it.sets.length > 1) it.sets.pop(); save(); render(); };
+    case "rmSet": { const it = state.active.items[x], drop = () => { if (it.sets.length > 1) calUndo(it.sets.pop()); calSync(it); save(); render(); };
       if (it.sets.length > 1 && it.sets[it.sets.length - 1].done) confirmThen("rmset" + x, drop); else drop(); break; }
     case "restTap": { const it = state.active.items[x]; startTimer(it.rest, exById(it.ex).n); save(); render(); break; }
     case "sxUp": { if (moveGroup(state.active.items, x, -1)){ save(); render(); } break; }
-    case "sxRm": confirmThen("sxrm"+x, ()=>{ state.active.items.splice(x,1); save(); render(); }); break;
+    case "sxRm": confirmThen("sxrm"+x, ()=>{ state.active.items.splice(x,1).forEach(q => q.sets.forEach(calUndo)); save(); render(); }); break;
     case "finish": tryFinish(false); break;
     case "fcFinish": tryFinish(true); break;
     case "reachPick": oreach[+b.dataset.i].pick = b.dataset.v; render(); if (b.dataset.v === "custom"){ const el = document.getElementById(`rcw-${b.dataset.i}`); if (el) el.focus(); } break;
@@ -5236,7 +5277,7 @@ document.addEventListener("click", e => {
       const it = state.active.items[+xi], q = it && it.sets[+si], bad = f && f.find(z => z.x == xi && z.s == si), wFirst = bad && /switched|weight|digit\?$/.test(bad.t) && !/reps|longer|no (reps|time)/.test(bad.t);
       const inp = document.getElementById(`${wFirst ? "w" : "r"}-${xi}-${si}`) || document.getElementById(`w-${xi}-${si}`);
       if (inp){ inp.scrollIntoView({ block:"center" }); inp.focus(); inp.select && inp.select(); } break; }
-    case "discard": confirmThen("discard", ()=>{ state.active = null; state.timer = null; save(); render(); }); break;
+    case "discard": confirmThen("discard", ()=>{ state.active.items.forEach(q => q.sets.forEach(calUndo)); state.active = null; state.timer = null; save(); render(); }); break;
     case "closeSummary": summary = null; render(); break;
     case "gasSet": gasSet(b.dataset.sid, b.dataset.v); break;
     case "phaseGo": state.tab = "program"; goalsOpen = true; render(); { const e = document.getElementById("ph-" + phaseOf()) || document.getElementById("goalsPanel"); if (e) e.scrollIntoView({ block:"center" }); } break;
@@ -5428,6 +5469,8 @@ document.addEventListener("input", e => {
   if (t.dataset.f && state.active){ const s = state.active.items[+t.dataset.x].sets[+t.dataset.s]; s[t.dataset.f] = t.value.replace(/[^\d.,:]/g,""); if (s[t.dataset.f] !== t.value) t.value = s[t.dataset.f];
     // one side at a time: the set counts as the weaker side's reps
     if (t.dataset.f === "rl" || t.dataset.f === "rr"){ const o = t.dataset.f === "rl" ? "rr" : "rl"; if (s[o] == null) s[o] = s.r || ""; const L = num(s.rl), R = num(s.rr); s.r = L && R ? String(Math.min(L, R)) : String(L || R || ""); }
+    // fixing the reps of a checked calibration set fixes its result too
+    if (s.calRes && s.calRes.id && num(s.r)){ const c = (state.calib || []).find(q => q.at === s.calRes.id); s.calRes.actual = num(s.r) - s.calRes.n; if (c) c.actual = s.calRes.actual; }
     save(); }
   if (t.dataset.note != null){ const v = t.value.trim(); if (v) state.notes[t.dataset.note] = t.value; else delete state.notes[t.dataset.note]; save(); }
   if (t.dataset.dname != null){ const v = t.value.replace(/[<>&"'`\\]/g, ""); if (v !== t.value) t.value = v; state.days[+t.dataset.dname].name = v; save(); }

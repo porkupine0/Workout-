@@ -904,6 +904,36 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   await p.waitForFunction(() => __B.reqs.length === 1); await p.click('#bfClose'); bp.cancel = await p.evaluate(() => __B.sig.aborted); await p.evaluate(async () => { __B.go(); await new Promise(r => setTimeout(r, 50)); }); bp.closed = await bpNow();
   bp.where = await p.evaluate(() => { const { SM, BB } = __G, has = id => { exPage = id; render(); return !!document.getElementById('xp-find'); }, out = [has(SM), has(BB)]; state.active = { id:'h', dayName:'Hotel', start:Date.now(), items:[], away:{ trip:'x', date:'2026-01-01' } }; out.push(has(SM)); state.active = null; aiKey = ''; state.aiHide = true; out.push(has(SM)); delete state.aiHide; aiKey = __B.key; sdkP = null; __B.reset = null; bfClose(); baseSrc = {}; return out; });
   ok(bp.cancel && bp.closed.home === '-' && !bp.closed.txt && bp.where.join() === 'true,false,false,false', 'base photo: closing early saves nothing; hidden on hotel days, for free weights and with Claude turned off', JSON.stringify([bp.closed, bp.where]));
+  // calibration set: asks at a number from the set just done, skips after a set to failure, and can be undone
+  const calT = await p.evaluate(() => { const out = {}, $ = id => document.getElementById(id), tap = id => $(id).click(), CE = lib().find(e => e.n === 'Wide-Grip Lat Pulldown').id;
+    const start = (n = 4, w4 = '52.5') => { __G.reset(); state.askReady = false; state.tab = 'train'; const sets = Array.from({ length:n }, (_, k) => ({ w:k === n - 1 ? w4 : '52.5', r:'12', done:false }));
+      const it = { ex:CE, sets, lo:8, hi:12, rest:90, targetSets:n, target:{ w:52.5, reps:sets.map(() => 12), kind:'same', why:'' }, cal:true }; calSync(it); state.active = { id:'c', dayId:null, dayName:'T', start:Date.now(), items:[it], lastDone:null }; render(); return it; };
+    const go = (it, k, r, rir) => { it.sets[k].r = String(r); tap('ck-0-' + k); if (rir != null) tap(`rir-0-${k}-${rir}`); }, box = () => document.querySelector('.exc').textContent;
+    let it = start(); out.first = it.sets[3].tag; out.wait = !$('cal-0-0') && /After set 3/.test(box());
+    go(it, 0, 16, 1); go(it, 1, 14, 0); go(it, 2, 10); out.rirAsk = /RIR\) on set 3/.test(box()) && !$('cal-0-0');
+    tap('rir-0-2-0'); out.zero = !it.sets[3].tag && !$('cal-0-0') && /set 3 already went to failure/.test(box()); go(it, 3, 8); out.zeroSaved = state.calib.length; out.zeroRir = it.sets[3].rir == null && !!$('rir-0-3-1');
+    it = start(); go(it, 0, 14, 2); go(it, 1, 12, 2); go(it, 2, 10, 2); out.at = calState(it).at; out.text = /stopped at 9 reps/.test(box());
+    tap('cal-0-1'); out.g1 = it.sets[3].guess; tap('cal-0-1'); out.g0 = it.sets[3].guess == null; tap('cal-0-1');
+    tap('rir-0-2-4'); out.moved = it.sets[3].guess == null && calState(it).at; tap('rir-0-2-2'); tap('cal-0-1');
+    go(it, 3, 11); out.saved = state.calib.map(c => [c.guess, c.actual]).join(); out.res = /guessed 1 left at 9, and you actually had 2/.test(box());
+    const inp = $('r-0-3'); inp.value = '12'; inp.dispatchEvent(new Event('input', { bubbles:true })); out.fixed = state.calib[0].actual === 3 && it.sets[3].calRes.actual === 3;
+    tap('ck-0-3'); out.undone = state.calib.length === 0 && !it.sets[3].calRes && it.sets[3].rir == null && it.sets[3].guess === 1; tap('ck-0-3'); out.again = state.calib.length;
+    tap('addset-0'); out.added = it.sets.length === 5 && !it.sets[4].tag && !$('cal-0-0'); tap('rmset-0'); tap('rmset-0'); tap('rmset-0'); out.removed = it.sets.length === 3 && state.calib.length === 0;
+    it = start(); go(it, 0, 14, 2); go(it, 1, 12, 2); tap('addset-0'); out.shift = [it.sets[3].tag, it.sets[4].tag].join();
+    it = start(); go(it, 0, 14, 2); go(it, 1, 12, 2); go(it, 2, 10, 2); go(it, 3, 11); out.noGuess = state.calib.length;
+    it = start(4, '42.5'); go(it, 0, 14, 2); go(it, 1, 12, 2); go(it, 2, 10, 2); out.lighter = calState(it).at; tap('cal-0-2'); it.sets[3].w = '52.5'; go(it, 3, 11); out.wMoved = state.calib.length;
+    it = start(); go(it, 0, 14, 2); go(it, 1, 12, 2); go(it, 2, 10, 2); tap('cal-0-0'); go(it, 3, 7); out.under = state.calib.length === 1 && state.calib[0].actual === -2 && /not counted/.test(box());
+    // a result saved by the older version comes back out when its set is unchecked
+    it = start(); it.sets.forEach(q => { q.done = true; q.rir = 0; }); it.sets[3].guess = 0; it.sets[3].calRes = { guess:0, actual:-4 }; state.calib = [{ at:5, ex:CE, guess:1, actual:1 }, { at:9, ex:CE, guess:0, actual:-4 }]; render(); tap('ck-0-3'); out.old = state.calib.map(c => c.at).join();
+    const bias = L => { state.calib = L.map(([guess, actual]) => ({ at:1, ex:CE, guess, actual })); return calBias(); };
+    out.bias = [bias([[1,1],[0,-4]]), bias([[1,3],[0,-4],[1,3]]), bias([[3,1],[2,0]])].join();
+    out.at2 = [[17,0],[12,1],[8,1],[5,1],[2,1]].map(([r, rir]) => { const s = calState({ cal:true, ex:CE, sets:[{ w:'50', r:String(r), rir, done:true }, { w:'50', r:'12' }] }); return s.at || s.st; }).join();
+    state.tab = 'progress'; state.calib = [{ at:1, ex:CE, guess:0, actual:-4 }]; render(); __G.reset(); return out; });
+  ok(calT.first === 'F' && calT.wait && calT.rirAsk && calT.zero && calT.zeroSaved === 0 && calT.zeroRir, 'calibration: skipped when the set before went to failure', JSON.stringify(calT));
+  ok(calT.at === 9 && calT.text && calT.at2 === 'zero,9,6,3,off' && calT.lighter > 9, 'calibration: the stopping point comes from the set just done', JSON.stringify(calT));
+  ok(calT.g1 === 1 && calT.g0 && calT.moved === 10 && calT.saved === '1,2' && calT.res && calT.fixed && calT.undone && calT.again === 1 && calT.removed && calT.old === '5', 'calibration: guesses and results can be taken back', JSON.stringify(calT));
+  ok(calT.added && calT.shift === ',F' && calT.noGuess === 0 && calT.wMoved === 0, 'calibration: added sets, no guess and a changed weight record nothing wrong', JSON.stringify(calT));
+  ok(calT.under && calT.bias === '0,2,-2', 'calibration: ending under the stopping point never counts, old results included', JSON.stringify(calT));
   await p.evaluate(() => { __G.reset(); ready = null; exPage = null; tagAt = null; state.tab = 'train'; render(); });
   ok(errs.length === 0, 'no page errors', errs.join('\n'));
   // damaged saved data: rescue screen, and the stored data is not overwritten
