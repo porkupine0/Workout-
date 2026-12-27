@@ -227,6 +227,16 @@ From search-result summaries; the full papers were mostly not opened, so treat t
 - **Not fixed:** a report that the page sometimes jumps to the bottom while typing. An instrumented pass (redraws and scroll calls while a box is focused: ✓, RIR, add/remove set, timer ±15/Skip/ring, toast, notes) found none in Chromium; likely iPhone Safari keyboard behavior. Waiting on details from the user.
 - **Effort line on the summary** (`effortNote`): the average reps in reserve is judged against what the workout was planned at (`summary.rirT`, from the week's RIR after a rough day or a lighter week; hotel days 1–2; 1–3 when there was no plan). A learning week at 3 RIR now reads "Right on plan for this week (aim 3–4)" instead of "push closer to failure". Each set is judged against its own range (`effortLine`, `planRir`): big barbell lifts keep their 1–2 in a 0–1 week, shared with the target engine. "This week is meant to be easier" shows only on a learning, easier or lighter week.
 
+## Cable machines at one gym (built December 2026)
+
+**Why:** the home gym has three cable machines (Life Fitness, FreeMotion, Hoist) whose labels don't match, and whichever is free gets used. One mixed history gave wrong targets, stalls and PRs.
+- `state.machs` (`{ id, name, start, step, top, plates, k, st, u }`) and `item.mach`, both optional. `sameGym(s, ex, g, it)` also checks the machine, and `ctxMach` / `atMach` say whose numbers count, like `ctxGym` / `atGym`. Nothing set up: everything is null and behaves as before.
+- Targets, last time, stalls, records and charts are per machine. Sets, volume and layoffs count together. A block review judges a lift on the machine it was done on most.
+- **Weights land on real labels** (`stackAt`). `k` is how much of the label reaches the handle. The Life Fitness and FreeMotion labels already show it (1); the Hoist adjustable arm is 2:1 (.5), but not its pulldown and row stations (`st`). Pulley ratios are from search summaries of the makers' spec pages; the labels on the Hoist and Life Fitness were read from photos. The Hoist's first plate (20) and the FreeMotion's labels are assumed.
+- **First time on a machine** (`machStart`): the latest weight on another one, through both pulleys, about 15% lighter, marked "~".
+- **Earlier workouts** are sorted on the Cable machines page. A suggestion comes from the weight, and nothing is tagged until it's saved. `mach0` works like `gym0`; `machQ` means "not sure, stop asking".
+- **Not built:** changing machine partway through an exercise and keeping both (all its sets move to the one picked), and machines at other gyms.
+
 ## Other-gym workouts (built and reviewed, December 2026)
 
 **Why:** a regular workout at a gym in another city used different machines, and its Smith bench fed home targets, last time, PRs and the 1RM chart. The full plan, the audit of every history reader and the decisions are in `docs/gym-plan.md`.

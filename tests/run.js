@@ -934,6 +934,51 @@ const ok = (cond, name, detail) => { if (cond){ passes++; } else { fails++; cons
   ok(calT.g1 === 1 && calT.g0 && calT.moved === 10 && calT.saved === '1,2' && calT.res && calT.fixed && calT.undone && calT.again === 1 && calT.removed && calT.old === '5', 'calibration: guesses and results can be taken back', JSON.stringify(calT));
   ok(calT.added && calT.shift === ',F' && calT.noGuess === 0 && calT.wMoved === 0, 'calibration: added sets, no guess and a changed weight record nothing wrong', JSON.stringify(calT));
   ok(calT.under && calT.bias === '0,2,-2', 'calibration: ending under the stopping point never counts, old results included', JSON.stringify(calT));
+  // several cable machines at one gym: numbers stay apart, everything else counts together
+  const mc = await p.evaluate(() => { const out = {}, { mk, W, S } = __G, $ = id => document.getElementById(id), tap = id => $(id).click(), CE = __G.F('Overhead Cable Extension').id, PD = __G.F('Lat Pulldown').id, DB = __G.F('Hammer Curl').id;
+    const fresh = () => { __G.reset(); state.machs = []; delete state.machOff; machUI = null; xpMach = undefined; exPage = null; state.askReady = false; state.tab = 'train'; state.block = { id:'b', n:1, start:Date.now() - 2*W, weeks:6, intro:false, scheme:0 }; };
+    const T = (ex, m) => { expoCache.key = ''; return (m === undefined ? f => f() : f => atMach(m, f))(() => targetFor({ ex, sets:3, lo:8, hi:12 }, __G.ctx)); }, tag = (s, m) => { s.items[0].mach = m; return s; };
+    // labels
+    fresh(); const LF = addMach('Life Fitness'), FM = addMach('freemotion'), HO = addMach('Hoist'), L = id => machById(id);
+    out.dup = addMach('hoist') === HO && machList().length === 3;
+    out.lab = [labelsOf(L(LF)).map(q => q[0]).slice(-1)[0], labelsOf(L(FM)).map(q => q[0]).slice(0, 6).join(), labelsOf(L(FM)).slice(-1)[0][0], stackStep(L(HO), 60), stackStep(L(HO), 120)].join('|');
+    out.guess = [[22.5], [52.5, 47.5], [17], [40], [135], [22.5, 17], [0]].map(w => (id => id ? machName(id)[0] : '-')(machGuess(w))).join('');
+    // apart: targets, last time, records; together: not a layoff
+    state.sessions = [tag(mk('a', 4, CE, [[22.5,12],[22.5,11],[22.5,10]]), LF), tag(mk('b', 3, CE, [[17,10],[17,9],[17,8]]), FM), tag(mk('c', 1, CE, [[40,12],[40,11],[40,10]]), HO)];
+    const lf = T(CE, LF), fm = T(CE, FM), ho = T(CE, HO); out.t = [lf.w, lf.kind, fm.w, fm.reps[0], ho.w, ho.kind].join('|'); out.last = T(CE).w === ho.w && lastPerf(CE).sets[0].w === '40'; out.word = fm.why;
+    out.pr = [atMach(FM, () => prHistory(CE, null, false).n), sessionPRs([{ ex:CE, mach:FM, sets:[S(20, 10)] }], undefined, false, null).prs.length, sessionPRs([{ ex:CE, mach:HO, sets:[S(20, 10)] }], undefined, false, null).prs.length].join();
+    out.vol = analyzeBlock({ start:Date.now() - 6*W, end:Date.now(), n:1, weeks:6 }).ex.find(r => r.id === CE).sets;
+    const up = (w, m, ex = CE) => { state.sessions = [tag(mk('a', 1, ex, [[w,12],[w,12],[w,12]]), m)]; const t = T(ex, m); return t.kind + t.w; }; out.up = [up(40, FM), up(180, HO, PD), up(72.5, LF), up(97.5, LF)].join(); out.top = /top of the Life Fitness's stack/.test(T(CE, LF).why);
+    // first time on a machine: a guess through the pulleys, lighter; none for fixed stations, unknown pulleys or old weights
+    const g = (L, m, ex = CE) => { state.sessions = L; const t = T(ex, m); return t.kind + t.w; };
+    out.est = [g([tag(mk('a', 1, CE, [[22.5,12]]), LF)], FM), g([tag(mk('a', 1, CE, [[22.5,12]]), LF)], HO), g([tag(mk('a', 1, CE, [[40,12]]), HO)], LF), g([tag(mk('a', 1, CE, [[17,12]]), FM)], LF), g([tag(mk('a', 1, PD, [[90,12]]), HO)], LF, PD), g([tag(mk('a', 9, CE, [[22.5,12]]), LF)], FM)].join();
+    // nothing tagged: the same numbers as with no machines at all
+    const plain = [mk('a', 3, CE, [[20,10],[20,9],[20,8]]), mk('b', 2, CE, [[20,11],[20,10],[20,9]])]; state.sessions = plain; const t1 = JSON.stringify(T(CE)); state.machs = []; out.same = t1 === JSON.stringify(T(CE)); 
+    // in a workout, by tapping
+    fresh(); state.sessions = [mk('a', 3, CE, [[22.5,14],[22.5,11]]), mk('b', 2, CE, [[17,11],[17,10]]), mk('c', 1, DB, [[30,10]])];
+    state.days = [{ id:'d1', name:'Arms', items:[{ ex:CE, sets:3, lo:8, hi:15, rest:90 }, { ex:DB, sets:3, lo:8, hi:12, rest:90 }] }]; startSession(state.days[0], null); const it = () => state.active.items[0];
+    out.ask = !!$('mach-set-0') && !$('mach-set-1'); tap('mach-set-0'); ['ma-LifeFitness','ma-FreeMotion','ma-Hoist'].forEach(tap);
+    const sel = machGroups().map(g => g.ws[0] + ':' + machName(machSel(g))).join(); out.sel = sel; tap('machSave'); tap('machClose');
+    out.tagged = state.sessions.slice(0, 2).map(s => machName(s.items[0].mach)).join(); out.auto = machName(it().mach) + it().sets[0].w; const ids = Object.fromEntries(machList().map(m => [m.name[0], m.id]));
+    out.chips = [...document.querySelectorAll('.machrow .chip')].map(b => b.textContent.trim()).join('|');
+    tap('mp-0-' + ids.L); out.sw = [it().sets[0].w, it().sets[0].r, it().target.kind].join(); const before = JSON.stringify(it().sets); tap('mp-0-' + ids.H); out.ho = [it().sets[0].w, it().target.kind, it().target.why].join('|'); tap('mp-0-' + ids.L); out.back = JSON.stringify(it().sets) === before;
+    setPastMach(state.sessions[1].items[0], null); render(); out.nag = !!$('mach-sort-0'); tap('mach-sort-0'); tap('mg-0-x'); tap('machClose'); out.nag = out.nag && !$('mach-sort-0'); setPastMach(state.sessions[1].items[0], ids.F); save();
+    tap('ck-0-0'); tap('mp-0-' + ids.F); out.mid = it().sets[0].w === '22.5' && it().sets[1].w === '17'; tap('mp-0-' + ids.L);
+    out.card = /Last time on the Life Fitness/.test(document.querySelector('.exc').textContent); tap('xpm-0'); out.xp = document.querySelectorAll('.modal .chip[aria-pressed=true]').length === 1; tap('xm-' + ids.H); out.xpNone = /No workouts on the Hoist/.test(document.querySelector('.modal').textContent); tap('exPageClose');
+    it().sets.forEach((q, k) => { if (!q.done) tap('ck-0-' + k); }); finishSession(); out.kept = machName(state.sessions[3].items[0].mach); summary = null; out.txt = /on the Life Fitness cable machine/.test(sessText(state.sessions[3]));
+    // changing an earlier one, and back
+    const s0 = state.sessions[0], j0 = JSON.stringify(s0); setPastMach(s0.items[0], ids.H); const moved = s0.items[0].mach0 !== undefined; setPastMach(s0.items[0], ids.L); out.undo = moved && JSON.stringify(s0) === j0;
+    ['progress','history','program','train'].forEach(t => { state.tab = t; render(); }); out.live = !document.getElementById('rzSave');
+    // cleaning: a missing machine comes back, a broken one is fixed
+    const st = JSON.parse(JSON.stringify(state)); st.machs = [{ id:'a b!', name:'x' }, { id:'ok1', name:'<i>A"', step:'5', start:-1, k:7, plates:['a', 10, 20] }]; cleanState(st); out.clean = JSON.stringify(st.machs[0]) + st.machs.length + st.sessions.every(s => s.items.every(i => !i.mach || st.machs.some(m => m.id === i.mach)));
+    state.machs = [{ id:'z', name:'Hoist' }]; const away = { away:{ trip:'t' }, items:[{ ex:CE, mach:'z' }] }; out.away = machOf(away, away.items[0]) === null && machOf({ gym:'g' }, away.items[0]) === null && ctxMach(exById(CE), 'g') === null;
+    fresh(); state.machs = undefined; render(); return out; });
+  ok(mc.dup && mc.lab === '97.5|3,7,10,13,17,20|80|10|15' && mc.guess === 'LLF-H--', 'cable machines: labels, steps and which machine a weight points to', JSON.stringify(mc));
+  ok(mc.t === '22.5|same|17|11|40|same' && mc.up === 'up43,up195,up77.5,same97.5' && mc.top && mc.last && /last time on this machine/.test(mc.word) && mc.pr === '1,1,0' && mc.vol === 9, 'cable machines: targets, last time and records stay apart, sets count together', JSON.stringify(mc));
+  ok(mc.est === 'new20,new40,new17.5,new12.5,new,new' && mc.same, 'cable machines: a first guess goes through the pulleys and stays light', JSON.stringify(mc));
+  ok(mc.ask && mc.sel === '17:FreeMotion,22.5:Life Fitness' && mc.tagged === 'Life Fitness,FreeMotion' && mc.auto === 'FreeMotion17' && mc.sw.startsWith('22.5,15') && mc.ho.startsWith('30|new') && mc.chips === 'Life Fitness 22.5|FreeMotion 17|Hoist ~30' && mc.back && mc.mid && mc.nag, 'cable machines: set up, sort earlier workouts and switch mid-workout', JSON.stringify(mc));
+  ok(mc.card && mc.xp && mc.xpNone && mc.kept === 'Life Fitness' && mc.txt && mc.undo && mc.live && mc.away, 'cable machines: shown everywhere, saved, and undone exactly', JSON.stringify(mc));
+  ok(mc.clean === '{"id":"ok1","name":"iA","step":5,"plates":[10,20]}3true', 'cable machines: damaged data is repaired without mixing numbers', JSON.stringify(mc));
   await p.evaluate(() => { __G.reset(); ready = null; exPage = null; tagAt = null; state.tab = 'train'; render(); });
   ok(errs.length === 0, 'no page errors', errs.join('\n'));
   // damaged saved data: rescue screen, and the stored data is not overwritten

@@ -208,6 +208,9 @@ body:has(#app input:focus) .timer .tb, body:has(#app input:focus) .timer .lbl{di
 .where .chips{flex:1;min-width:0}
 .where input[type=text]{flex:1;min-width:0}
 .where button:not(.chip){flex:none}
+.machrow{display:flex;flex-direction:column;gap:6px}
+.machrow .chips{gap:5px}
+.machrow .chip{padding:7px 9px;font-size:0.735rem}
 .baserow input[type=text]{width:120px;flex:none}
 .baserow label{min-width:0;overflow-wrap:anywhere}
 .bfbtn{flex:none;white-space:nowrap}
@@ -608,7 +611,71 @@ let gymScope;
 const ctxGym = () => gymScope !== undefined ? gymScope : gymOf(state.active);
 function atGym(g, fn){ const was = gymScope; gymScope = g || null; try{ return fn(); } finally{ gymScope = was; } }
 // do this workout's numbers on this lift count at gym g?
-const sameGym = (s, ex, g = ctxGym()) => !gymDep(ex) || gymOf(s) === g;
+// it (optional): the exercise as logged in that workout; a cable exercise also has to be on the same cable machine
+const sameGym = (s, ex, g = ctxGym(), it) => (!gymDep(ex) || gymOf(s) === g) && (!it || !!s.away || machOf(s, it) === ctxMach(ex, g));
+// ---- Cable machines ----
+// One gym can have several cable machines whose labels don't match (pulley ratios, friction). state.machs lists the ones at
+// your home gym and it.mach says which one a cable exercise was done on. Its numbers are only compared with workouts on the
+// same machine; sets, volume and layoffs count them all. No machines set up, another gym or a hotel: everything is null = null.
+// start/step/top or plates: the labels on the stack, in units u. k: how much of a label you feel at the handle (a 2:1 pulley
+// is .5; left out = not known), so one machine's weight can suggest a start on another. st: it also has fixed pulldown and
+// row stations, where k doesn't hold.
+const MACH_PRE = [{ name:"Life Fitness", start:2.5, step:5, top:97.5, k:1, u:"lb" }, { name:"FreeMotion", start:10/3, step:10/3, top:80, k:1, u:"lb" },
+  { name:"Hoist", plates:[20,30,40,50,60,70,80,90,100,110,120,135,150,165,180,195], k:.5, st:true, u:"lb" }];
+const STATION = /Lat Pulldown|Seated (Cable )?Row|Seated Row/;
+const cableEx = ex => !!ex && ex.e === "CA";
+const machList = () => Array.isArray(state.machs) ? state.machs : [];
+const machById = id => (id && machList().find(m => m.id === id)) || null;
+const machName = id => (machById(id) || {}).name || "";
+const machOf = (s, it) => s && !s.away && !s.gym && it.mach && cableEx(exById(it.ex)) && machById(it.mach) ? it.mach : null;   // null = not set
+// the machine whose numbers count for this exercise right now: the one picked in the workout in progress, otherwise the last
+// one you used for it, unless atMach() says otherwise
+let machScope;
+function atMach(m, fn){ const was = machScope; machScope = m || null; try{ return fn(); } finally{ machScope = was; } }
+function lastMach(exId){ for (let i = state.sessions.length - 1; i >= 0; i--){ const s = state.sessions[i], it = s.items.find(q => q.ex === exId), m = it && machOf(s, it); if (m) return m; } return null; }
+function ctxMach(ex, g = ctxGym()){
+  if (!cableEx(ex) || g || !machList().length) return null;
+  if (machScope !== undefined) return machScope;
+  const a = state.active, it = a && !a.away && !gymOf(a) ? a.items.find(q => q.ex === ex.id) : null;
+  return it ? machOf(a, it) : lastMach(ex.id);
+}
+// a machine's own plates: weights land on a label it really has (7.5, 12.5… or 3, 7, 10…)
+const machPlates = m => !!m && (m.step > 0 || !!m.plates) && (m.u || "lb") === U();
+const rigOf = ex => { const m = machById(ctxMach(ex)); return machPlates(m) ? m : null; };
+// every label as [printed, exact]: a third-of-a-ten step is printed as a whole number (16.7 shows as 17)
+function labelsOf(m){
+  if (m.plates) return m.plates.map(v => [v, v]);
+  const s0 = m.start > 0 ? m.start : m.step, odd = Math.abs(m.step * 2 - Math.round(m.step * 2)) > .01, out = [];
+  for (let k = 0; k < 100 && (!k || s0 + k * m.step <= (m.top || 1000) + .5); k++){ const v = s0 + k * m.step; out.push([odd ? Math.round(v) : +v.toFixed(2), v]); }
+  return out;
+}
+// the label nearest to a weight, or nearest among those up to max
+function stackAt(m, w, max){ const A = labelsOf(m), B = max ? A.filter(q => q[1] <= max) : A, L = B.length ? B : A.slice(0, 1); return L.reduce((b, q) => Math.abs(q[1] - w) < Math.abs(b[1] - w) - .001 ? q : b)[0]; }
+const stackStep = (m, w) => m.step || (() => { const L = m.plates, up = L.find(v => v > (w || 0) + .01); return up == null ? L[L.length - 1] - L[L.length - 2] : up === L[0] ? L[1] - L[0] : up - w; })();
+const snapTo = (ex, w, gr) => { const m = rigOf(ex); return m ? stackAt(m, w) : roundTo(w, gr); };
+const onStack = (m, w) => labelsOf(m).some(([a, b]) => Math.abs(a - w) < .06 || Math.abs(b - w) < .06);
+// which machine a logged weight points to, only when it's telling: 22.5 or 17 is, 20 could be any of them
+function machGuess(ws){
+  const W = [...new Set(ws.filter(w => w > 0))]; if (!W.length || (W.every(w => w % 5 === 0) && !machList().every(machPlates))) return null;
+  const fit = machList().filter(m => machPlates(m) && W.every(w => onStack(m, w))); return fit.length === 1 ? fit[0].id : null;
+}
+function addMach(name){
+  const n = cleanName(name, 30); if (!n) return null;
+  if (!Array.isArray(state.machs)) state.machs = [];
+  const have = state.machs.find(m => m.name.toLowerCase() === n.toLowerCase()); if (have) return have.id;
+  const pre = MACH_PRE.find(q => q.name.toLowerCase() === n.toLowerCase()) || {}, m = { name:n, ...pre, id:uid() }; if (m.u && m.u !== U()) ["start","step","top","plates","k","st","u"].forEach(k => delete m[k]);
+  state.machs.push(m); save(); return m.id;
+}
+const machUsed = id => state.sessions.some(s => s.items.some(it => it.mach === id || it.mach0 === id)) || !!(state.active && state.active.items.some(it => it.mach === id));
+// tags a past workout's exercise with a machine (null = not set). mach0 remembers the machine its saved PRs were worked out
+// on ("" = not set), for prsOf, so putting it back restores everything.
+function setPastMach(it, id){
+  const from = it.mach || null, to = id || null; if (from === to) return false;
+  const first = "mach0" in it ? it.mach0 || null : from;
+  if (to) it.mach = to; else delete it.mach; delete it.machQ;
+  if (to === first) delete it.mach0; else it.mach0 = first || "";
+  return true;
+}
 // adds a gym, or finds the one already called that; returns its id (null for an empty name)
 function addGym(name){
   const n = cleanName(name, 40); if (!n) return null;
@@ -644,9 +711,9 @@ function setSessionGym(sessionId, gymId){
 // gym-dependent lifts are measured again, against that gym's earlier workouts.
 function prsOf(s){
   const kept = { prs:s.prs || [], prk:s.prk || null };
-  if (!("gym0" in s)) return kept;
-  const re = sessionPRs(s.items.filter(it => gymDep(exById(it.ex))), s.end, !!s.away, gymOf(s)), prs = [], prk = {};
-  [...new Set(s.items.map(it => it.ex))].forEach(id => { const src = gymDep(exById(id)) ? re : kept; if (src.prs.includes(id)){ prs.push(id); prk[id] = (src.prk || {})[id] || []; } });
+  const moved = new Set(s.items.filter(it => "gym0" in s ? gymDep(exById(it.ex)) : "mach0" in it).map(it => it.ex)); if (!moved.size) return kept;
+  const re = sessionPRs(s.items.filter(it => moved.has(it.ex)), s.end, !!s.away, gymOf(s)), prs = [], prk = {};
+  [...new Set(s.items.map(it => it.ex))].forEach(id => { const src = moved.has(id) ? re : kept; if (src.prs.includes(id)){ prs.push(id); prk[id] = (src.prk || {})[id] || []; } });
   return { prs, prk };
 }
 // ---- Other gyms: the screens ----
@@ -700,9 +767,10 @@ function baseFields(ex){
 }
 // the 1RM chart's note for the workouts it leaves out
 function skipNote(skipped){
-  const n = skipped.length, hotel = skipped.filter(q => q.away).length; if (!n) return "";
-  const what = hotel === n ? plural(n, "hotel workout") : hotel ? `${plural(n, "workout")} at hotels and other gyms` : `${plural(n, "workout")} at other gyms`;
-  return `<p class="hint" id="skipNote" style="font-size:0.735rem">${what} not shown.</p>`;
+  const n = skipped.length; if (!n) return "";
+  const cab = skipped.filter(q => !q.away && !q.gym).length, m = n - cab, hotel = skipped.filter(q => q.away).length;
+  const what = !m ? "" : hotel === m ? plural(m, "hotel workout") : hotel ? `${plural(m, "workout")} at hotels and other gyms` : `${plural(m, "workout")} at other gyms`;
+  return `<p class="hint" id="skipNote" style="font-size:0.735rem">${[cab ? `${plural(cab, "workout")} on another cable machine${skipped.some(q => !q.away && !q.gym && !q.mach) ? " or with none set" : ""}` : "", what].filter(Boolean).join(" and ")} not shown.</p>`;
 }
 // the side you led with the last time you did this exercise
 function lastFirst(exId){ for (let i = state.sessions.length - 1; i >= 0; i--){ const it = state.sessions[i].items.find(q => q.ex === exId && q.first); if (it) return { side:it.first, at:state.sessions[i].end }; } return null; }
@@ -942,6 +1010,17 @@ function gymFix(st){
     if ("gym0" in x && (x.away || (x.gym0 !== "" && !okId(x.gym0)) || x.gym0 === (x.gym || ""))) delete x.gym0;
     if (x.gym && !seen.has(x.gym)){ seen.add(x.gym); (st.gyms || (st.gyms = [])).push({ id:x.gym, name:"Other gym", base:{} }); } });
 }
+// Cable machines: like gyms. A machine that's missing from the list comes back as "Cable machine", so its numbers stay apart.
+function machFix(st){
+  const okId = v => typeof v === "string" && /^[\w-]{1,40}$/.test(v), seen = new Set(), pos = (v, hi) => { const n = v === "" || v == null ? NaN : +v; return n > 0 && n <= hi ? n : null; };
+  if ("machs" in st) st.machs = (Array.isArray(st.machs) ? st.machs : []).filter(m => m && typeof m === "object" && okId(m.id) && !seen.has(m.id) && seen.add(m.id)).map(m => {
+    const out = { id:m.id, name:cleanName(m.name, 30) || "Cable machine" }, step = pos(m.step, 50), start = pos(m.start, 200), top = pos(m.top, 1000);
+    if (step) out.step = step; if (start) out.start = start; if (top) out.top = top; const k = pos(m.k, 1); if (k) out.k = k; if (m.st === true) out.st = true; if (Array.isArray(m.plates)){ const P = [...new Set(m.plates.map(v => pos(v, 1000)).filter(Boolean))].sort((a, b) => a - b).slice(0, 60); if (P.length > 1) out.plates = P; } if (m.u === "kg" || m.u === "lb") out.u = m.u; return out; });
+  [...(Array.isArray(st.sessions) ? st.sessions : []), st.active].forEach(x => { if (x && Array.isArray(x.items)) x.items.forEach(it => { if (!it || typeof it !== "object") return;
+    if ("mach" in it && !okId(it.mach)) delete it.mach; if ("machQ" in it && it.machQ !== true) delete it.machQ;
+    if ("mach0" in it && ((it.mach0 !== "" && !okId(it.mach0)) || it.mach0 === (it.mach || ""))) delete it.mach0;
+    if (it.mach && !seen.has(it.mach)){ seen.add(it.mach); (st.machs || (st.machs = [])).push({ id:it.mach, name:"Cable machine" }); } }); });
+}
 function cleanState(st){
   stripDeep(st);
   if (st.units !== "kg") st.units = "lb";
@@ -961,7 +1040,7 @@ function cleanState(st){
   const readyFix = r => { if (r && typeof r === "object" && "fed" in r && !own(READY_PTS.fed, r.fed)) delete r.fed; };
   (st.sessions || []).forEach(x => { if (!x || typeof x !== "object") return; readyFix(x.ready); if ("gas" in x && !own(GAS, x.gas)) delete x.gas; ["light","easy","intro"].forEach(k => { if (k in x && x[k] !== true) delete x[k]; }); });
   if ("dlFix" in st && st.dlFix !== 1) delete st.dlFix;
-  gymFix(st);
+  gymFix(st); machFix(st);
   if (st.active && typeof st.active === "object") readyFix(st.active.ready);
   (st.sessions || []).forEach(x => (x.items || []).forEach(itemFix)); if (st.active && Array.isArray(st.active.items)) st.active.items.forEach(itemFix);
   (st.custom || []).forEach(c => { c.n = cleanName(c.n) || "Custom exercise"; ["m","e","t","p","k"].forEach(k => { if (c[k] != null) c[k] = cleanName(c[k], 40); }); if (c.tip != null) c.tip = cleanName(c.tip, 300); });
@@ -1037,8 +1116,8 @@ function showToast(msg){ say(msg); toast = msg; clearTimeout(toastT); toastT = s
 function lastPerf(exId){
   const awayOK = !!(state.active && state.active.away), ex = exById(exId);   // hotel numbers only show as "last time" on another hotel day
   for (let i = state.sessions.length - 1; i >= 0; i--){
-    if ((state.sessions[i].away && !awayOK) || !sameGym(state.sessions[i], ex)) continue;
     const it = state.sessions[i].items.find(x => x.ex === exId);
+    if (!it || (state.sessions[i].away && !awayOK) || !sameGym(state.sessions[i], ex, undefined, it)) continue;
     if (it && it.sets.some(s => s.done && s.tag !== "W" && !s.tp)) return { sets: it.sets.filter(s => s.done && !s.tp), work: it.sets.filter(s => s.done && s.tag !== "W" && !s.tp), at: state.sessions[i].end, first: it.first || null };
   }
   return null;
@@ -1063,7 +1142,7 @@ function dayLabel(ex, ws){ const v = Math.round(dayScore(ex, ws)); return loaded
 function prHistory(exId, before, away, g = ctxGym()){ return atGym(g, () => prHistoryRaw(exId, before, away)); }
 function prHistoryRaw(exId, before, away){
   const ex = exById(exId), out = { sets:[], n:0, day:0 }, hotel = away != null ? !!away : !!(state.active && state.active.away);
-  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel || !sameGym(s, ex)) return; s.items.forEach(it => { if (it.ex !== exId) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws.filter(q => q.tag !== "D"))); }); });
+  state.sessions.forEach(s => { if (before != null && s.end >= before) return; if (!!s.away !== hotel) return; s.items.forEach(it => { if (it.ex !== exId || !sameGym(s, ex, undefined, it)) return; const ws = workSets(it.sets).filter(q => !q.tp); if (!ws.length) return; out.n++; out.sets.push(...ws); out.day = Math.max(out.day, dayScore(ex, ws.filter(q => q.tag !== "D"))); }); });
   return out;
 }
 // the records a set breaks against the earlier sets in `prior`, biggest first, as labels like "Rep PR: 185×9"
@@ -1107,7 +1186,7 @@ function repRecords(ex, g = ctxGym()){
 }
 function sessionPRs(items, before, away, g = ctxGym()){
   const prs = [], prk = {};
-  atGym(g, () => items.forEach(it => { const ex = exById(it.ex), l = itemPRs(ex, it.sets, prHistory(it.ex, before, away)); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } }));
+  atGym(g, () => items.forEach(it => { const ex = exById(it.ex), l = atMach(away || g ? null : machById(it.mach) && it.mach, () => itemPRs(ex, it.sets, prHistory(it.ex, before, away))); if (l.length){ prs.push(it.ex); prk[it.ex] = l; } }));
   return { prs, prk };
 }
 function volumeOf(sess){ let v = 0; sess.items.forEach(it => { if (exById(it.ex).t === "time") return; it.sets.forEach(s => { if (s.done && s.tag !== "W"){ const w = num(s.w), r = num(s.r); if (w && r) v += w*r; } }); }); return Math.round(v); }
@@ -1244,7 +1323,7 @@ function tempoAdvice(exId){
 }
 // your best estimated 1RM at home on this lift (never from hotel sessions, or another gym's machine)
 function homeE1(ex){
-  let b = 0; state.sessions.forEach(s => { if (s.away || !sameGym(s, ex, null)) return; s.items.forEach(it => { if (it.ex !== ex.id) return;
+  let b = 0; state.sessions.forEach(s => { if (s.away) return; s.items.forEach(it => { if (it.ex !== ex.id || !sameGym(s, ex, null, it)) return;
     it.sets.forEach(q => { if (q.done && q.tag !== "W" && !q.tp){ const v = e1rm((num(q.w) || 0) + baseOf(ex, null), num(q.r)); if (v) b = Math.max(b, v); } }); }); });
   return b;
 }
@@ -1353,7 +1432,7 @@ const calUsed = () => (state.calib || []).filter(c => c.actual >= 0);
 function calBias(){ const c = calUsed().slice(-6); if (c.length < 2) return 0; return Math.max(-2, Math.min(4, Math.round(avg(c.map(x => x.actual - x.guess)) * 2) / 2)); }
 function pickCalibration(a, ctx, rd){
   if (!calDue() || ctx.intro || ctx.lighter || (rd && ["rough","recovery","off"].includes(rd.level))) return;
-  const ok = a.items.map((it, i) => ({ it, i, x:exById(it.ex) })).filter(({ it, i, x }) => x.t !== "time" && klass(x) === "iso" && ["MA","CA"].includes(x.e) && !isAssisted(x) && !it.ss && !(i > 0 && a.items[i-1].ss) && it.sets.length >= 2 && !(a.gym && it.target && it.target.kind === "new"));   // no guessing game on a machine you're still finding a weight on
+  const ok = a.items.map((it, i) => ({ it, i, x:exById(it.ex) })).filter(({ it, i, x }) => x.t !== "time" && klass(x) === "iso" && ["MA","CA"].includes(x.e) && !isAssisted(x) && !it.ss && !(i > 0 && a.items[i-1].ss) && it.sets.length >= 2 && !((a.gym || it.mach) && it.target && it.target.kind === "new"));   // no guessing game on a machine you're still finding a weight on
   const pick = ok[ok.length - 1]; if (!pick) return;
   pick.it.cal = true; calSync(pick.it);
 }
@@ -1411,16 +1490,16 @@ const trendOf = c => c == null ? "new" : c >= .05 ? "up" : c >= .015 ? "steady" 
 let expoCache = { key:"", m:new Map() };
 const lastTrained = H => Math.max(0, ...H.map(h => h.at), ...(H.trained || []));
 function exposures(exId){
-  const ss = state.sessions, key = `${state.active && state.active.away ? "away" : ""}:${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.gyms || [])}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`, k = `${ctxGym() || ""}|${exId}`;   // one entry per gym
+  const ss = state.sessions, key = `${state.active && state.active.away ? "away" : ""}:${ss.length}:${ss.length ? ss[ss.length-1].end : 0}:${JSON.stringify(state.uni || {})}:${JSON.stringify(state.base || {})}:${JSON.stringify(state.gyms || [])}:${JSON.stringify(state.steps || {})}:${(state.goals.noGear || []).length}`, k = `${ctxGym() || ""}|${ctxMach(exById(exId)) || ""}|${exId}`;   // one entry per gym and cable machine
   if (expoCache.key !== key) expoCache = { key, m:new Map() };
   if (!expoCache.m.has(k)) expoCache.m.set(k, exposuresRaw(exId));
   return expoCache.m.get(k);
 }
 function exposuresRaw(exId){
-  const ex = exById(exId), out = [], prior = [], trained = out.trained = []; let bestScore = 0, bestDay = 0;
+  const ex = exById(exId), out = [], prior = [], trained = out.trained = []; out.mach = ctxMach(ex); let bestScore = 0, bestDay = 0;
   const awayOK = !!(state.active && state.active.away);   // hotel workouts only count inside another hotel workout
   state.sessions.forEach(s => { if (s.away && !awayOK) return; const it = s.items.find(x => x.ex === exId); if (!it) return; const work = it.sets.filter(x => x.done && x.tag !== "W" && !x.tp); if (!work.length) return;
-    const since = trained.length ? trained[trained.length - 1] : 0; trained.push(s.end); if (!sameGym(s, ex)) return;   // another gym's machine: the date counts, the numbers don't
+    const since = trained.length ? trained[trained.length - 1] : 0; trained.push(s.end); if (!sameGym(s, ex, undefined, it)) return;   // another gym's or cable machine: the date counts, the numbers don't
     // a build-week 4th set doesn't count as "more total work" for progress, so it can't hide a stall
     // a light burnout or drop set (tagged D) doesn't count as more total work or a record either, so it can't hide a stall
     const core = work.some(q => q.tag !== "D") ? work.filter(q => q.tag !== "D") : work;
@@ -1442,12 +1521,16 @@ function analyzeBlock(b){ return atGym(null, () => analyzeBlockHome(b)); }
 function analyzeBlockHome(b){
   b = b || state.block;
   const S = blockSessions(b), ex = {}, rirs = [];
+  // a cable lift done on several machines is judged on the one it was done on most this block (the later one if tied)
+  const cnt = {}, main = {}; if (machList().length) S.forEach(s => s.items.forEach(it => { if (s.away || gymOf(s) || !cableEx(exById(it.ex)) || !workSets(it.sets).length) return;
+    const m = machOf(s, it) || "", c = cnt[it.ex] || (cnt[it.ex] = {}); c[m] = (c[m] || 0) + 1; }));
+  Object.keys(cnt).forEach(id => { const late = lastMach(id) || ""; main[id] = Object.keys(cnt[id]).sort((x, y) => cnt[id][y] - cnt[id][x] || (y === late) - (x === late))[0] || null; });
   S.forEach(s => s.items.forEach(it => {
     const e = exById(it.ex), work = it.sets.filter(x => x.done && x.tag !== "W"); if (!work.length) return;
     work.forEach(x => { if (x.rir != null) rirs.push(x.rir); });
-    const r = ex[it.ex] || (ex[it.ex] = { id:it.ex, m:e.m, t:e.t, list:[], sets:0 });
-    if (!sameGym(s, e)){ r.sets += work.length; return; }
-    const h = exposures(it.ex).find(x => x.at === s.end);
+    const r = ex[it.ex] || (ex[it.ex] = { id:it.ex, m:e.m, t:e.t, list:[], sets:0, mach:main[it.ex] || null });
+    if (!atMach(r.mach, () => sameGym(s, e, undefined, it))){ r.sets += work.length; return; }
+    const h = atMach(r.mach, () => exposures(it.ex)).find(x => x.at === s.end);
     r.list.push({ at:s.end, score:perfScore(work, e), best:bestSet(work, e), improved:h ? h.improved : true, bad:h ? h.bad && !h.improved : false, light:h ? h.light : false }); r.sets += work.length;
   }));
   const list = Object.values(ex).map(r => {
@@ -1468,8 +1551,8 @@ function analyzeBlockHome(b){
 
 // ---------- targets: what to lift today ----------
 const ownStep = ex => (ex && state.steps && +state.steps[ex.id]) || 0;   // the smallest jump you set for this exercise (microplates, half-pins)
-function stepFor(ex, w){ const kg = U() === "kg"; if (ownStep(ex)) return ownStep(ex); if (ex.e === "DB") return kg ? 2 : 5; if (ex.e === "KB") return kg ? 4 : 5; if (LOWER.has(ex.m) && ["BB","TB","SM","MA","PL"].includes(ex.e) && w >= (kg ? 40 : 90)) return kg ? 5 : 10; return kg ? 2.5 : 5; }
-const granFor = ex => ownStep(ex) || (U() === "kg" ? (ex.e === "KB" ? 4 : ex.e === "DB" ? 2 : 2.5) : 5);   // smallest change you can actually load
+function stepFor(ex, w){ const kg = U() === "kg", m = rigOf(ex); if (m) return stackStep(m, w); if (ownStep(ex)) return ownStep(ex); if (ex.e === "DB") return kg ? 2 : 5; if (ex.e === "KB") return kg ? 4 : 5; if (LOWER.has(ex.m) && ["BB","TB","SM","MA","PL"].includes(ex.e) && w >= (kg ? 40 : 90)) return kg ? 5 : 10; return kg ? 2.5 : 5; }
+const granFor = ex => (m => m && stackStep(m))(rigOf(ex)) || ownStep(ex) || (U() === "kg" ? (ex.e === "KB" ? 4 : ex.e === "DB" ? 2 : 2.5) : 5);   // smallest change you can actually load
 const roundTo = (w, st) => Math.max(st, Math.round(w / st) * st);
 // Double progression: add reps until the first set reaches the top of the range with the later sets within the normal
 // fatigue drop (about 2 reps per set, all in range), then add weight (upper body about
@@ -1504,7 +1587,7 @@ function targetFor(tpl, ctx){
   const topR = sp.top.map(r => Math.min(hi, r + 1));
   let Ln = sp.L, lowR = sp.low.map(r => Math.min(hi, r + 1));
   if (sp.low[0] >= hi && sp.low.every(r => r >= lo - 1)){   // the lighter sets are ready: one step up, never past the top weight
-    const w = Math.min(sp.W, roundTo(sp.L + stepFor(ex, sp.L), gr));
+    const w = Math.min(sp.W, snapTo(ex, sp.L + stepFor(ex, sp.L), gr));
     if (w > sp.L){ Ln = w; const e1 = e1From(sp.L + bs, sp.low[0] + 1), r0 = Math.max(lo, Math.min(hi, rtfAt(e1, w + bs) - rir[1])); lowR = sp.low.map((_, k) => Math.max(lo - (k ? 1 : 0), r0 - k)); }
   }
   if (n <= sp.a && Ln === sp.L) return t;   // fewer sets today than top sets last time: the lighter sets don't come into it
@@ -1517,7 +1600,7 @@ function targetFor(tpl, ctx){
   return { kind:Ln > sp.L ? "up" : "same", w:sp.W, ws, reps, why };
 }
 const ref0Ago = (tpl, ctx) => { const H = exposures(tpl.ex), latest = H[H.length-1], ref = [...H].reverse().find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || latest; return ref === latest ? lastTimeWord(H) : "last week"; };
-const lastTimeWord = H => lastTrained(H) > H[H.length-1].at ? "last time here" : "last time";   // done at another gym since
+const lastTimeWord = H => lastTrained(H) > H[H.length-1].at ? H.mach ? "last time on this machine" : "last time here" : "last time";   // done at another gym since
 // a machine you've used elsewhere but not at this gym: no weight carries over, only the rep range and this week's effort
 function newMachineWhy(ex, lo, hi, rir){
   const left = rir[0] === rir[1] ? `${rir[0]}` : `${rir[0]}–${rir[1]}`, why = "Machines load differently from gym to gym, so your numbers from elsewhere aren't used.";
@@ -1537,6 +1620,15 @@ function firstTimeWhy(ex, lo, hi, intro){
     return `First time. Start with the empty bar (or a light weight) for 5 reps, then add a little and do 3–5 more. Keep going in small jumps until the reps start to slow down: that's about your working weight. Then ${stop}. Form first; the weight goes up from what you log.`;
   return `First time. Pick a weight you think you could lift about ${hi + 3} times, and ${stop}. Too easy or too hard? Change it for the next set; the app learns from what you log.`;
 }
+// A starting guess on a cable machine you haven't used for this exercise: your latest weight on another one, turned into
+// what you feel at the handle and back into this one's labels, then about 15% lighter. Needs both pulleys (k) and a weight from the last 8 weeks.
+function machStart(ex, id){
+  const m = machById(id), can = q => q.k > 0 && machPlates(q) && !(q.st && STATION.test(ex.n)); if (!m || !can(m) || ex.t === "time") return null;
+  const L = machList().filter(o => o !== m && can(o)).map(o => { const h = atMach(o.id, () => exposures(ex.id)).filter(q => !q.light && !q.pain).pop(); return h ? { name:o.name, at:h.at, k:o.k, from:Math.max(0, ...h.work.filter(q => q.tag !== "D").map(q => num(q.w) || 0)) } : null; })
+    .filter(q => q && q.from > 0 && Date.now() - q.at < 56*dayMs).sort((x, y) => y.at - x.at)[0];
+  if (!L) return null;
+  const same = L.from * L.k / m.k, w = stackAt(m, same * .85, same * .95); return w < same ? { ...L, w, same } : null;
+}
 function targetForBase(tpl, ctx){
   const ex = exById(tpl.ex), n = Math.max(1, tpl.sets || 3), lo = tpl.lo || 8, hi = Math.max(lo, tpl.hi || 12);
   // big barbell lifts stop at least 1–2 reps short even in the hardest week: going closer adds fatigue and risk for
@@ -1544,6 +1636,9 @@ function targetForBase(tpl, ctx){
   const rir = planRir(ex, ctx.rir);
   const fill = (w, r, kind, why) => ({ kind, why, w, reps:Array.from({length:n}, (_,k) => Array.isArray(r) ? (r[k] != null ? r[k] : r[r.length-1]) : r) });
   const H = exposures(tpl.ex);
+  if (!H.length && H.mach && (H.trained || []).length){ const g = machStart(ex, H.mach), left = rir[0] === rir[1] ? `${rir[0]}` : `${rir[0]}–${rir[1]}`;
+    return g ? fill(g.w, "", "new", `First time on the ${machName(H.mach)}, so ${fmtW(g.w)} is only a guess, a bit lighter than your ${fmtW(g.from)} on the ${g.name}${Math.abs(g.same - g.from) > .5 ? ` (its pulleys make that about ${fmtW(Math.round(g.same))} here)` : ""}. Do ${lo}–${hi} reps with ${left} left in the tank, and change it if it's off.`)
+      : fill("", "", "new", `First time on the ${machName(H.mach)}: pick ${ex.t === "time" ? `a weight you can hold for ${lo}–${hi} seconds` : `a weight you can do for ${lo}–${hi} reps with ${left} left in the tank`}. Cable machines load differently, so your other numbers aren't used.`); }
   if (!H.length) return fill("", "", "new", (H.trained || []).length ? newMachineWhy(ex, lo, hi, rir) : firstTimeWhy(ex, lo, hi, ctx.intro));
   const latest = H[H.length-1], R2 = [...H].reverse(), ref = R2.find(h => !h.light && h.dayId && h.dayId === ctx.dayId && Date.now() - h.at < 21*dayMs) || R2.find(h => !h.light) || latest;
   const ago = ref === latest ? lastTimeWord(H) : Date.now() - ref.at > 11*dayMs ? "two weeks ago" : "last week";
@@ -1567,7 +1662,7 @@ function targetForBase(tpl, ctx){
   // you flagged pain on this last time: about 15% lighter, smooth reps, stop if it hurts
   if (latest.pain && !ctx.light){
     const lw = latest.work, A = isAssisted(ex), Wp = lw.some(q => num(q.w) > 0) ? (A ? Math.min(...lw.map(q => num(q.w) || 0)) : Math.max(...lw.map(q => num(q.w) || 0))) : 0, bsP = baseOf(ex), gp = granFor(ex);
-    const w = !Wp ? "" : A ? roundTo(Wp * 1.15 + 5, gp) : Math.max(0, roundTo((Wp + bsP) * .85 - bsP, gp));
+    const w = !Wp ? "" : A ? roundTo(Wp * 1.15 + 5, gp) : Math.max(0, snapTo(ex, (Wp + bsP) * .85 - bsP, gp));
     return fill(w, Math.min(hi, lo + 2), "deload", `You flagged pain on this ${ago}. About 15% ${A ? "more help" : "lighter"}, slow and smooth, and stop the set if it hurts. If it still hurts, swap it (⇄) or skip it this week.`);
   }
   // you went heavier than your target, dropped below the range, and chose to step back
@@ -1629,7 +1724,7 @@ function targetForBase(tpl, ctx){
     return fill("", topR.map(r => Math.min(hi, r + 1)), "same", `Beat ${ago} by a rep on each set.`);
   }
   const st = stepFor(ex, W), gr = granFor(ex);
-  const bs = baseOf(ex), pct90 = () => Math.max(0, roundTo((W + bs) * .9 - bs, gr));   // about 90% of the total load, in plates
+  const bs = baseOf(ex), pct90 = () => Math.max(0, snapTo(ex, (W + bs) * .9 - bs, gr));   // about 90% of the total load, in plates
   const rtf = Math.max(...top.map(s => (num(s.r) || 0) + (s.rir != null ? Math.max(0, Math.min(s.rir + B, 6)) : 1))), e1 = e1From(W + bs, rtf);
   const repsAt = w => rtfAt(e1, w + bs) - rir[1];   // reps at plates w (plus the machine's starting resistance), leaving this week's reserve
   if (ctx.intro){ const w = pct90(); return fill(w, Math.max(lo, Math.min(hi, repsAt(w))), "deload", `Learning week: about 90% of ${ago} (${fmtW(W)}). Stop 3–4 reps short of failure.`); }
@@ -1643,31 +1738,33 @@ function targetForBase(tpl, ctx){
       : fill(W, topR.map(r => r + 1), "same", `You've earned a jump, but not on an off day. Stay at ${fmtW(W)} and add a rep.`);
   // great day: within a rep of the top of the range is close enough to take the next weight
   if (ctx.ready === "great" && !ready && readyAt(hi - 1)){
-    const w = roundTo(W + st, gr), r = Math.min(hi, rtfAt(e1, w + bs) - rir[0]);   // feeling great: the harder end of this week's effort
+    const w = snapTo(ex, W + st, gr), r = Math.min(hi, rtfAt(e1, w + bs) - rir[0]);   // feeling great: the harder end of this week's effort
     if (w > W && r >= lo && !(klass(ex) === "iso" && st / (W + bs) > .10)) return fill(w, withDrop(r), "up", `Great day: you were within a rep of ${hi} ${ago}, so take the jump to ${fmtW(w)} and aim for ${r} on your first set. If the first set moves slowly, drop back to ${fmtW(W)}.`);
   }
+  const rig = rigOf(ex), nx = rig ? snapTo(ex, W + st, gr) : W + st;
+  if (ready && rig && nx <= W) return fill(W, topR.map(r => Math.min(hi + 3, r + 1)), "same", `${fmtW(W)} is the top of the ${rig.name}'s stack. Add a rep to each set, up to ${hi + 3}, or slow the lowering to 3 seconds.`);
   const isoBig = klass(ex) === "iso" && st / (W + bs) > .10;   // isolation jumps over 10% wait for 2 extra reps (a coaching rule of thumb; reps and load progress growth about equally, Plotkin 2022)
   if (ready){
-    for (let j = isoBig ? (readyAt(hi + 2) ? 1 : 0) : readyAt(hi + 2) ? 2 : 1; j >= 1; j--){ const w = roundTo(W + st*j, gr), r = Math.min(hi, rtfAt(e1, w + bs) - rir[0]), T = withDrop(r);   // first set at the lower end of this week's reserve; later sets follow your usual drop
+    for (let j = isoBig ? (readyAt(hi + 2) ? 1 : 0) : readyAt(hi + 2) ? 2 : 1; j >= 1; j--){ const w = snapTo(ex, W + st*j, gr), r = Math.min(hi, rtfAt(e1, w + bs) - rir[0]), T = withDrop(r);   // first set at the lower end of this week's reserve; later sets follow your usual drop
       if (w > W && r >= lo) return fill(w, T, "up", `Up ${fmtW(w - W)}: you hit ${hi} on your first set ${ago} and the rest stayed in range. Aim for ${T.join(", ")}${n > 1 && T.some((v, k) => k && v < T[0]) ? `, following your usual drop from set to set` : ""}.`); }
     const jp = Math.round(st / W * 100), cap = hi + 3;
-    if (topR.every(r => r >= cap)) return fill(W, cap, "same", `You've outgrown ${fmtW(W)}, but ${fmtW(W + st)} is a ${jp}% jump. Keep doing ${cap}s here with a slow 3-second lowering, add a set, or swap to a cable or machine version where the weight goes up in smaller steps.`);
-    return fill(W, topR.map(r => Math.min(cap, r + 1)), "same", `${fmtW(W + st)} would be a ${jp}% jump from ${fmtW(W)}. Earn it first: add a rep to each set, up to ${cap}.${isoBig ? " If your gym has smaller steps (half-pins, add-on plates), set your smallest jump under Form tip, notes & options." : ""}`);
+    if (topR.every(r => r >= cap)) return fill(W, cap, "same", `You've outgrown ${fmtW(W)}, but ${fmtW(nx)} is a ${jp}% jump. Keep doing ${cap}s here with a slow 3-second lowering, add a set, or swap to a cable or machine version where the weight goes up in smaller steps.`);
+    return fill(W, topR.map(r => Math.min(cap, r + 1)), "same", `${fmtW(nx)} would be a ${jp}% jump from ${fmtW(W)}. Earn it first: add a rep to each set, up to ${cap}.${isoBig && !rig ? " If your gym has smaller steps (half-pins, add-on plates), set your smallest jump under Form tip, notes & options." : ""}`);
   }
   // Same reps on every set, inside the range: with normal rest, reps fall off when sets are close to failure, so flat reps
   // mean the weight is light for you. Go up one step and keep the same reps (unless your last set was logged at 0–1 in reserve).
   const lastRir = top[top.length - 1] && top[top.length - 1].rir;
   const failedTest = H.slice(-3).some(h => h.back);   // stepped back from a jump recently: wait for the normal rule instead of testing again
   if (nR >= 2 && !failedTest && topR.every(r => r === topR[0]) && topR[0] >= lo && topR[0] < hi && !(lastRir != null && lastRir + B <= 1) && !["rough","off"].includes(ctx.ready)){
-    const w = roundTo(W + st, gr);
+    const w = snapTo(ex, W + st, gr);
     if (w > W && st / (W + bs) <= (klass(ex) === "iso" ? .10 : .15)){ const T = withDrop(topR[0]), again = latest.flag === "test";
       return Object.assign(fill(w, T, "up", `${again ? `Still flat after the last jump (${topR.join(", ")}). Your sets may be stopping at the target rather than near failure, so take set 1 to 1–2 reps short of failure. ` : `Your reps didn't drop at all (${topR.join(", ")}), so ${fmtW(W)} is light for you. `}Up ${fmtW(w - W)}, same reps: aim for ${T.join(", ")}. If it's too much, the app will offer to step back.`), { flag:"test", from:W, fromReps:topR }); }
     const T = topR.map(r => Math.min(hi, r + 2));
-    return fill(W, T, "same", `Your reps didn't drop at all (${topR.join(", ")}), so there's room left, but ${fmtW(w)} would be a ${Math.round(st / (W + bs) * 100)}% jump. Two more reps per set first: ${T.join(", ")}.`);
+    return fill(W, T, "same", `Your reps didn't drop at all (${topR.join(", ")}), so there's room left${w > W ? `, but ${fmtW(w)} would be a ${Math.round(st / (W + bs) * 100)}% jump` : ""}. Two more reps per set first: ${T.join(", ")}.`);
   }
   if (topR[0] < lo){
     const prev = H.length >= 2 ? H[H.length-2] : null, prevLow = prev && prev.work.some(s => (num(s.w) || 0) >= W && (num(s.r) || 0) < lo);
-    if (prevLow || slipping){ const w = roundTo(W - st, gr); return fill(w, lo, "down", `Down to ${fmtW(w)}: you've been under ${lo} reps. Land in your ${lo}–${hi} range, then build back up.`); }
+    if (prevLow || slipping){ const w = snapTo(ex, W - st, gr); return fill(w, lo, "down", `Down to ${fmtW(w)}: you've been under ${lo} reps. Land in your ${lo}–${hi} range, then build back up.`); }
     return fill(W, lo, "same", `Same weight. Aim for at least ${lo} reps on every set.`);
   }
   const flagged = (t, f) => Object.assign(t, { flag:f });
@@ -1877,7 +1974,7 @@ async function addPhoto(file, pose){
 // the analysis runs on the phone (body-scan.js and its pose model, kept for offline use); nothing is uploaded
 // bump when body-scan.js measures differently: photos measured by an older version are measured again on this phone
 const SCAN_V = 3;   // 3: belly depth front-of-belly to lower back (glutes no longer count), median of 5 looks for the joints
-const APP_VER = "2026.12.23";   // shown in Settings: bump with each release so you can tell which version the phone has
+const APP_VER = "2026.12.27";   // shown in Settings: bump with each release so you can tell which version the phone has
 const busy = new Set();
 let scanMod = null;
 function scanner(){ return scanMod || (scanMod = import("./body-scan.js").then(async m => { await m.ready(); return m; }).catch(e => { scanMod = null; throw e; })); }
@@ -2275,11 +2372,11 @@ function warmupSets(ex, W){
   if (ex.e === "BB"){
     if (W <= bar + (kg ? 10 : 20)) return W > bar ? [{ w:bar, r:10 }] : [];
     const out = [{ w:bar, r:10 }];
-    [[.4, 5], [.6, 3], [.8, 2]].forEach(([f, r]) => { const w = roundTo(W * f, gr); if (w > out[out.length - 1].w && w < W) out.push({ w, r }); });
+    [[.4, 5], [.6, 3], [.8, 2]].forEach(([f, r]) => { const w = snapTo(ex, W * f, gr); if (w > out[out.length - 1].w && w < W) out.push({ w, r }); });
     return out;
   }
   const out = [];
-  [[.5, 8], [.75, 3]].forEach(([f, r]) => { const w = roundTo(W * f, gr); if (w < W && (!out.length || w > out[out.length - 1].w)) out.push({ w, r }); });
+  [[.5, 8], [.75, 3]].forEach(([f, r]) => { const w = snapTo(ex, W * f, gr); if (w < W && (!out.length || w > out[out.length - 1].w)) out.push({ w, r }); });
   return out;
 }
 function plates(W){
@@ -2475,6 +2572,11 @@ async function restoreFrom(text, tab, merge){
     (data.gyms || []).forEach(g => { const nm = g.name.toLowerCase(), mine = next.gyms.find(q => q.id === g.id) || (nm !== "other gym" && next.gyms.find(q => q.name.toLowerCase() === nm));
       if (!mine){ next.gyms.push(g); return; } gmap[g.id] = mine.id; if (mine.name === "Other gym") mine.name = g.name; mine.base = { ...g.base, ...mine.base }; });
     newS.forEach(x => ["gym","gym0"].forEach(k => { if (own(gmap, x[k])) x[k] = gmap[x[k]]; }));
+    // cable machines the same way
+    machFix(next); machFix(data); const mmap = {};
+    (data.machs || []).forEach(m => { const nm = m.name.toLowerCase(), L = next.machs || (next.machs = []), mine = L.find(q => q.id === m.id) || (nm !== "cable machine" && L.find(q => q.name.toLowerCase() === nm));
+      if (!mine){ L.push(m); return; } mmap[m.id] = mine.id; if (mine.name === "Cable machine") Object.assign(mine, { ...m, id:mine.id }); });
+    newS.forEach(x => (x.items || []).forEach(it => ["mach","mach0"].forEach(k => { if (it && own(mmap, it[k])) it[k] = mmap[it[k]]; })));
     next.sessions = [...next.sessions, ...newS].sort((a, b) => a.end - b.end);
     const ids = new Set(next.custom.map(c => c.id)); (data.custom || []).forEach(c => { if (!ids.has(c.id)) next.custom.push(c); });
     let days = 0; Object.entries((data.body && data.body.log) || {}).forEach(([k, e]) => { if (!e || typeof e !== "object" || !/^\d{4}-\d\d-\d\d$/.test(k)) return; const mine = next.body.log[k] || (next.body.log[k] = {}); let any = false; Object.entries(e).forEach(([f, v]) => { if (mine[f] == null && v != null){ mine[f] = v; any = true; } }); if (any) days++; });
@@ -2592,10 +2694,10 @@ function drawPage(){
     <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" id="tab-${k}" data-act="tab" data-v="${k}" aria-selected="${state.tab===k}">${l}</button>`).join("")}</div></div>` +
     (!saveOK ? `<div class="err">${saveFull ? "The phone's storage for this app is full, so new changes aren't being saved. Save a backup now (Program → Settings), then delete old photos or history." : "This browser isn't letting the app save right now (private browsing?). Your workout will be lost if you close it."}</div>` : "") +
     (state.tab === "train" ? trainView() : state.tab === "body" ? bodyView() : state.tab === "program" ? programView() : state.tab === "history" ? historyView() : progressView()) +
-    (picker ? pickerView() : "") + (exPage && !picker ? exPageView() : "") + (swap && !picker ? swapView() : "") + (ready && !picker ? readyView() : "") + (cardioUI && !picker ? cardioView() : "") + (viewPhoto ? photoView() : "") + (coach && !picker ? coachView() : "") + (plog && !picker ? plogView() : "") + (bfind && !picker ? bfView() : "") + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : "");
+    (picker ? pickerView() : "") + (exPage && !picker ? exPageView() : "") + (swap && !picker ? swapView() : "") + (ready && !picker ? readyView() : "") + (cardioUI && !picker ? cardioView() : "") + (viewPhoto ? photoView() : "") + (coach && !picker ? coachView() : "") + (plog && !picker ? plogView() : "") + (bfind && !picker ? bfView() : "") + (machUI && !picker ? machView() : "") + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : "");
   if (keepLbl){ const k = document.querySelector(".modal.keep"); if (k && k.getAttribute("aria-label") === keepLbl) k.querySelector(".mb").scrollTop = keepTop; }
   if (focusId){ const el = document.getElementById(focusId); if (el && !picker || (el && picker && el.closest(".modal"))){ el.focus({preventScroll:true}); try{ if (sel != null) el.setSelectionRange(sel, sel); }catch(_){} } }
-  if (!picker && !swap && !ready && !viewPhoto && !cardioUI && !coach && !plog) window.scrollTo(0, y);
+  if (!picker && !swap && !ready && !viewPhoto && !cardioUI && !coach && !plog && !machUI) window.scrollTo(0, y);
   renderDock();
   afterRender();
 }
@@ -2812,7 +2914,8 @@ function sessionView(){
         <div class="iconbtns"><button id="swap-${xi}" data-act="swap" data-x="${xi}" aria-label="Swap ${esc(ex.n)}">⇄ Swap</button><button id="up-${xi}" data-act="sxUp" data-x="${xi}" aria-label="Move ${esc(ex.n)} up" ${ssAtEdge(a.items, xi, -1)?"disabled":""}>↑</button><button id="rm-${xi}" data-act="sxRm" data-x="${xi}" aria-label="Remove ${esc(ex.n)}">${confirmKey==="sxrm"+xi?"Remove?":"✕"}</button></div></div>
       ${note ? `<div class="notepre">📝 ${esc(note)}</div>` : ""}
       ${it.coachNote ? `<div class="notepre">🤖 ${esc(it.coachNote)}</div>` : ""}
-      ${last ? `<div class="prev num">Last time (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">${gymDep(ex) && (ctxGym() ? doneBefore(it.ex) : exposures(it.ex).trained.length) ? `First time on this one at ${ctxGym() ? "this" : "your home"} gym.` : "First time logging this one."}</div>`}
+      ${last ? `<div class="prev num">Last time${machOf(a, it) ? ` on the ${esc(machName(it.mach))}` : ""} (${agoTxt(last.at)}): ${last.sets.map(s=>fmtSet(s, ex.t)).join(", ")}${last.first ? ` · started ${SIDE[last.first].toLowerCase()}` : ""}</div>` : `<div class="prev">${gymDep(ex) && (ctxGym() ? doneBefore(it.ex) : exposures(it.ex).trained.length) ? machOf(a, it) ? `First time on the ${esc(machName(it.mach))} with this one.` : `First time on this one at ${ctxGym() ? "this" : "your home"} gym.` : "First time logging this one."}</div>`}
+      ${machRow(it, ex, xi)}
       ${it.target ? targetLine(it, ex) : hint ? `<span class="hintup">${hint}</span>` : ""}
       ${tempoRow(it, ex, xi)}
       ${whys.length ? `<details class="why" id="why-${esc(it.ex)}-${xi}"><summary>ⓘ Why today${it.fbAdj > 0 || it.extra ? ": one extra set" : it.fbAdj < 0 ? ": one set fewer" : ""}</summary>${whys.map(w => `<p class="hint" style="font-size:0.735rem;margin:0">${w}</p>`).join("")}</details>` : ""}
@@ -2872,7 +2975,7 @@ function targetLine(it, ex){
   const t = it.target, n = it.targetSets || t.reps.length, reps = t.reps.slice(0, n).some(r => r !== "" && r != null) ? t.reps.slice(0, n) : [`${it.lo || 8}–${it.hi || 12}`];   // no rep target: show the range
   const grp = t.ws && t.ws.length && t.kind !== "new" && ex.t !== "time" ? reps.map((r, k) => [t.ws[k] != null ? t.ws[k] : t.ws[t.ws.length - 1], r]).reduce((g, [w, r]) => { const L = g[g.length - 1]; if (L && L.w === w) L.r.push(r); else g.push({ w, r:[r] }); return g; }, []) : null;
   if (grp && grp.length > 1) return `<div class="tgt ${t.kind}"><b>🎯 Today: ${esc(grp.map(q => `${q.w} ${U()} × ${q.r.join(", ")}`).join(", then "))}</b>${t.why ? `<span>${esc(t.why)}</span>` : ""}</div>`;
-  const what = t.kind === "new" ? "find your weight" : ex.t === "time" ? `${reps.join(", ")}${t.w ? ` with ${t.w} ${U()}` : ""}` : t.w !== "" ? `${t.w} ${U()} × ${reps.join(", ")}` : `${reps.join(", ")} reps`;
+  const what = t.kind === "new" ? t.w ? `about ${t.w} ${U()} × ${it.lo || 8}–${it.hi || 12}` : "find your weight" : ex.t === "time" ? `${reps.join(", ")}${t.w ? ` with ${t.w} ${U()}` : ""}` : t.w !== "" ? `${t.w} ${U()} × ${reps.join(", ")}` : `${reps.join(", ")} reps`;
   return `<div class="tgt ${t.kind}"><b>🎯 Today: ${esc(what)}</b>${t.why ? `<span>${esc(t.why)}</span>` : ""}</div>`;
 }
 // ---------- Muscle and exercise feedback ----------
@@ -2946,7 +3049,7 @@ function muscleCall(m){
   const sore = L.fb.m[m].sore, its = L.items.filter(it => exById(it.ex).m === m);
   const pumpL = its.map(it => ((L.fb.x || {})[it.ex] || {}).stim).filter(v => v != null), pump = pumpL.length ? Math.max(...pumpL) : 1;
   // each lift is compared within the gym that workout was at
-  const ex = atGym(gymOf(L), () => its.map(it => { const H = exposures(it.ex).filter(h => !h.light), k = H.findIndex(h => h.sid === L.id); return k > 0 ? { up:H[k].improved, down:H[k].score < H[k-1].score * .97 } : null; }).filter(Boolean)), blind = !!gymOf(L) && !ex.length;   // all new machines: no evidence of "no progress"
+  const ex = atGym(gymOf(L), () => its.map(it => { const H = atMach(machOf(L, it), () => exposures(it.ex)).filter(h => !h.light), k = H.findIndex(h => h.sid === L.id); return k > 0 ? { up:H[k].improved, down:H[k].score < H[k-1].score * .97 } : null; }).filter(Boolean)), blind = !!gymOf(L) && !ex.length;   // all new machines: no evidence of "no progress"
   const up = ex.some(e => e.up), down = ex.length && ex.filter(e => e.down).length >= ex.length / 2;
   if (sore === 2 || (down && sore >= 1)) return { call:"less", why:sore === 2 ? "still sore when you started last time" : "sore and slipping" };
   // Adding is slower than removing: soreness and pump are weak signals of growth (Schoenfeld & Contreras 2013), so a set
@@ -3168,6 +3271,7 @@ function settingsView(){
     <div><span style="font-weight:600">Check in on how I feel before workouts</span><div class="chips" style="margin-top:8px"><button class="chip" data-act="askReady" data-v="1" id="ar-on" aria-pressed="${!!state.askReady}">On</button><button class="chip" data-act="askReady" data-v="0" id="ar-off" aria-pressed="${!state.askReady}">Off</button></div></div>
     <div><span style="font-weight:600">Barbell weight</span><div class="chips" style="margin-top:8px">${(U() === "kg" ? [20, 15] : [45, 35]).map(v => `<button class="chip" data-act="bar" data-v="${v}" id="bar-${v}" aria-pressed="${state.bar===v}">${v} ${U()}</button>`).join("")}</div><p class="hint" style="margin-top:6px">Used for warm-ups and the plates-per-side helper.</p></div>
     ${state.gyms.length ? `<div id="gymList"><span style="font-weight:600">Other gyms</span><div class="chips" style="margin-top:8px">${recentGyms().map(g => `<button class="chip" data-act="gymRename" data-g="${esc(g.id)}" id="gr-${esc(g.id)}" aria-label="Rename ${esc(g.name)}">✏️ ${esc(g.name)}</button>`).join("")}</div><p class="hint" style="margin-top:6px">Tap a gym to rename it. Its workouts and numbers stay with it.</p></div>` : ""}
+    <div><span style="font-weight:600">Cable machines</span><div style="margin-top:8px"><button class="small" data-act="machOpen" id="machSet">${machList().length ? esc(machList().map(m => m.name).join(", ")) : "Set up more than one"}</button></div><p class="hint" style="margin-top:6px">If your gym has a few, each one keeps its own weights and targets.</p></div>
     <div class="ok" style="font-weight:600">${offlineReady ? "✓ Works offline: the app is saved on this phone and opens without internet. " : ""}Everything you log, photos included, is saved on this phone, not online.${homeTip()}</div>
     <div class="btnrow"><button data-act="copyBackup" id="copyBackup">📋 Copy backup</button><button data-act="downloadBackup" id="downloadBackup">⬇️ Save backup file</button></div>
     <p class="hint">${state.lastBackup ? `Last backup ${agoTxt(state.lastBackup)}.` : "No backup saved yet."} The file includes your progress photos${photos().length ? ` (${plural(photos().length, "photo")})` : ""}; copied text doesn't.</p>
@@ -3194,7 +3298,7 @@ function historyView(){
   const list = shown.map(([s,i]) => `<div class="sess"><div class="sh"><b>${esc(s.dayName)}</b><span class="sm">${fmtDate(s.end)}</span></div>
     <span class="sm num">${fmtTime((s.end-s.start)/1000)} · ${plural(setsOf(s),"set")} · ${volumeOf(s).toLocaleString()} ${U()}${(n => n ? ` · 🏆 ${plural(n,"PR")}` : "")(prsOf(s).prs.length)}${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && FED_LOW.has(s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${gasOut(s) ? ` · ⛽ ${GAS_WORD[s.gas]}` : ""}${s.from === "photo" ? " · 📷 from a photo" : ""}</span>
     ${gymTagRow(s, i)}
-    <details id="hdet-${esc(s.id)}"><summary>Details</summary>${s.items.map((it, ii) => ({ it, ii })).filter(({ it }) => it.sets.some(x=>x.done)).map(({ it, ii })=>{ const ex = exById(it.ex); return `<div class="ex num"><b>${esc(ex.n)}:</b> ${it.sets.filter(x=>x.done).map(x=>fmtSet(x, ex.t)).join(", ")}${it.first ? ` · started ${SIDE[it.first].toLowerCase()}` : ""} <button class="chip" style="padding:2px 8px;font-size:0.706rem" data-act="histPain" data-sid="${esc(s.id)}" data-i="${ii}" id="hp-${esc(s.id)}-${ii}" aria-pressed="${!!it.pain}">😣 ${it.pain ? "Hurt" : "Hurt?"}</button></div>`; }).join("") || `<div class="ex hint">No completed sets.</div>`}
+    <details id="hdet-${esc(s.id)}"><summary>Details</summary>${s.items.map((it, ii) => ({ it, ii })).filter(({ it }) => it.sets.some(x=>x.done)).map(({ it, ii })=>{ const ex = exById(it.ex); return `<div class="ex num"><b>${esc(ex.n)}${machOf(s, it) ? ` (${esc(machName(it.mach))})` : ""}:</b> ${it.sets.filter(x=>x.done).map(x=>fmtSet(x, ex.t)).join(", ")}${it.first ? ` · started ${SIDE[it.first].toLowerCase()}` : ""} <button class="chip" style="padding:2px 8px;font-size:0.706rem" data-act="histPain" data-sid="${esc(s.id)}" data-i="${ii}" id="hp-${esc(s.id)}-${ii}" aria-pressed="${!!it.pain}">😣 ${it.pain ? "Hurt" : "Hurt?"}</button></div>`; }).join("") || `<div class="ex hint">No completed sets.</div>`}
       ${gasRow(s, "gh-" + i)}
       <button class="small" style="margin-top:6px" data-act="saveHist" data-sid="${esc(s.id)}" id="svh-${i}">💾 Save as a workout</button>
       <button class="small danger" style="margin-top:6px" data-act="delSess" data-i="${i}" id="dels-${i}">${confirmKey==="dels"+i?"Tap again to delete":"Delete this workout"}</button></details></div>`).join("") +
@@ -3204,8 +3308,9 @@ function historyView(){
 
 // Exercise page: everything about one exercise in one place, opened from its name in a workout or on Progress.
 // Setup that rarely changes (starting resistance, smallest jump) lives here instead of on every workout card.
-function exPageView(){
-  const ex = exById(exPage); if (!ex) return "";
+let xpMach;   // the cable machine the exercise page shows; undefined = the one you're on, or used last
+function exPageView(){ const ex = exById(exPage); return ex ? atMach(xpMach !== undefined && machById(xpMach) ? xpMach : ctxMach(ex), () => exPageBody(ex)) : ""; }
+function exPageBody(ex){
   const { pts, spark, skipped } = exHistory(ex.id), all = pts.concat(skipped).sort((a, b) => a.at - b.at), last = all[all.length - 1], note = (state.notes || {})[ex.id] || "", r = sfrOf(ex.id);
   const best = pts.reduce((m, p) => Math.max(m, p.best), 0), heavy = Math.max(0, ...pts.flatMap(p => p.sets.filter(q => q.tag !== "W").map(q => num(q.w) || 0)));
   const blocks = state.blocks.filter(b => (b.days || []).some(d => d.items.some(it => it.ex === ex.id))).map(b => b.n);
@@ -3214,6 +3319,7 @@ function exPageView(){
   return `<div class="modal keep" role="dialog" aria-modal="true" aria-label="Exercise: ${esc(ex.n)}"><div class="mb" style="padding-top:calc(16px + env(safe-area-inset-top,0px))"><div class="inner" style="display:flex;flex-direction:column;gap:12px;padding-bottom:24px">
     <div><h2>${esc(ex.n)}</h2><span class="hint">${esc(ex.m)} · ${EQ[ex.e] || ""} · ${{ heavy:"big compound lift", comp:"compound", iso:"isolation", time:"timed hold" }[klass(ex)] || ""}</span></div>
     ${ctxGym() && gymDep(ex) ? `<p class="hint" id="xpGym">📍 These are ${esc(gymName(ctxGym()))}'s numbers. Other gyms' are kept apart.</p>` : ""}
+    ${cableEx(ex) && !ctxGym() && machList().length ? `<div class="chips" role="group" aria-label="Cable machine">${machList().map(m => `<button class="chip" data-act="xpMach" data-v="${esc(m.id)}" id="xm-${esc(m.id)}" aria-pressed="${ctxMach(ex) === m.id}">${esc(m.name)}</button>`).join("")}</div>` : ""}
     ${tiles}
     ${spark ? `<div class="eyebrow">Estimated 1RM (${U()})</div>${spark}` : ""}
     ${pts.length ? skipNote(skipped) : ""}
@@ -3225,11 +3331,11 @@ function exPageView(){
     ${loaded(ex) && ex.t !== "time" && !isAssisted(ex) ? baseFields(ex) : ""}
     ${loaded(ex) && ex.t !== "time" ? `<label class="hint" for="xp-step" style="font-weight:700">Smallest jump here (${U()})</label>
     <input type="text" inputmode="decimal" id="xp-step" data-stepx="${esc(ex.id)}" value="${ownStep(ex) || ""}" placeholder="Default ${stepFor({ ...ex, id:"" }, 100)}" autocomplete="off" style="max-width:220px">
-    <span class="hint" style="font-size:0.735rem">Have microplates, half-pins or add-on weights? Set the smallest step and jumps use it.</span>` : ""}
+    <span class="hint" style="font-size:0.735rem">Have microplates, half-pins or add-on weights? Set the smallest step and jumps use it.${rigOf(ex) ? ` On the ${esc(rigOf(ex).name)}, its own labels are used instead.` : ""}</span>` : ""}
     ${r ? `<p class="hint">How it's felt lately (${plural(r.n, "rating")}): ${r.stim != null ? `works the muscle <b>${FB_STIM[Math.round(r.stim)].toLowerCase()}</b>` : ""}${r.stim != null && r.joint != null ? ", " : ""}${r.joint != null ? `joints <b>${FB_JOINT[Math.round(r.joint)].toLowerCase()}</b>` : ""}.</p>` : ""}
     ${blocks.length ? `<p class="hint">In your program in block${blocks.length > 1 ? "s" : ""} ${blocks.join(", ")}${state.days.some(d => d.items.some(it => it.ex === ex.id)) ? " and now" : ""}.</p>` : ""}
     ${pains.length ? `<p class="hint">😣 Marked as hurting: ${pains.slice(-5).join(", ")}.</p>` : ""}
-    ${pts.length ? `<div class="eyebrow">History</div><div class="tablewrap"><table class="st"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Sets</th>${ex.t==="time"?"":"<th>e1RM</th>"}</tr></thead><tbody>${pts.slice(-12).reverse().map(p=>`<tr><td style="text-align:left">${fmtDate(p.at)}</td><td style="text-align:left;white-space:normal">${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div>` : `<p class="hint">${skipped.length ? EX_ELSEWHERE : "No workouts with this one yet."}</p>`}
+    ${pts.length ? `<div class="eyebrow">History</div><div class="tablewrap"><table class="st"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Sets</th>${ex.t==="time"?"":"<th>e1RM</th>"}</tr></thead><tbody>${pts.slice(-12).reverse().map(p=>`<tr><td style="text-align:left">${fmtDate(p.at)}</td><td style="text-align:left;white-space:normal">${p.sets.map(x=>fmtSet(x, ex.t)).join(", ")}</td>${ex.t==="time"?"":`<td>${p.best?Math.round(p.best):"–"}</td>`}</tr>`).join("")}</tbody></table></div>` : `<p class="hint">${skipped.length ? ctxMach(ex) ? `No workouts on the ${esc(machName(ctxMach(ex)))} with this one yet.` : EX_ELSEWHERE : "No workouts with this one yet."}</p>`}
   </div></div><div class="mf"><button class="primary" data-act="exPageClose" id="exPageClose" style="width:100%">Done</button></div></div>`;
 }
 // one exercise's workouts (best estimated 1RM and the sets) and its 1RM chart, for Progress and the exercise page
@@ -3239,7 +3345,7 @@ const EX_ELSEWHERE = "So far only done at a hotel or another gym, and those numb
 function exHistory(id, g = ctxGym()){
   const pts = [], skipped = [], ex = exById(id), bs = baseOf(ex, g);
   state.sessions.forEach(s => { const it = s.items.find(x=>x.ex===id); if (!it) return; const ds = it.sets.filter(x=>x.done); if (!ds.length) return;
-    if (s.away || !sameGym(s, ex, g)){ skipped.push({ at:s.end, sets:ds, pain:!!it.pain, away:!!s.away, gym:gymOf(s) }); return; }
+    if (s.away || !sameGym(s, ex, g, it)){ skipped.push({ at:s.end, sets:ds, pain:!!it.pain, away:!!s.away, gym:gymOf(s), mach:machOf(s, it) }); return; }
     const best = Math.max(0, ...ds.map(x => x.tp ? 0 : e1rm((num(x.w) || 0) + bs, num(x.r)) || 0)); pts.push({ at:s.end, best, sets:ds, pain:!!it.pain }); });
   let spark = "";
   const valid = pts.filter(p=>p.best>0);
@@ -3262,7 +3368,7 @@ function blockCompare(){
   if (B.length < 2) return "";
   const cols = B.map(b => { const S = blockSessions(b).filter(x => !x.light), end = b.end || Date.now(), wks = Math.max(1, (end - b.start) / (7*dayMs)), best = {}, sets = {};
     S.forEach(x => x.items.forEach(it => { const ex = exById(it.ex), work = it.sets.filter(q => q.done && q.tag !== "W");
-      const bs = baseOf(ex, null); if (sameGym(x, ex, null)) work.forEach(q => { const v = ex.t === "time" || isAssisted(ex) ? null : e1rm((num(q.w) || 0) + bs, num(q.r)); if (v) best[it.ex] = Math.max(best[it.ex] || 0, v - bs); });
+      const bs = baseOf(ex, null); if (sameGym(x, ex, null, it)) work.forEach(q => { const v = ex.t === "time" || isAssisted(ex) ? null : e1rm((num(q.w) || 0) + bs, num(q.r)); if (v) best[it.ex] = Math.max(best[it.ex] || 0, v - bs); });
       Object.entries(creditOf(ex)).forEach(([m, c]) => { sets[m] = (sets[m] || 0) + c * work.length; }); }));
     const wAt = t => week7("w", t, 2), waAt = t => waistNear(t);
     return { b, S, wks, best, sets, w0:wAt(addDays(b.start, 6)), w1:wAt(end), wa0:waAt(addDays(b.start, 6)), wa1:waAt(end) }; });
@@ -3325,7 +3431,7 @@ function progressView(){
     if (ex.t === "time") return { id, ex, hold:Math.max(0, ...P.map(q => q.t)) };
     const as = isAssisted(ex), ws = P.map(q => q.w), top = as ? Math.min(...ws) : Math.max(...ws);
     const e1 = loaded(ex) && !as ? Math.max(0, ...P.map(q => e1rm(q.w + baseOf(ex), q.r) || 0)) : 0;
-    const days = S.filter(s => !s.away && sameGym(s, ex)).map(s => s.items.filter(it => it.ex === id).map(it => workSets(it.sets)).find(x => x.length)).filter(Boolean);
+    const days = S.filter(s => !s.away).map(s => s.items.filter(it => it.ex === id && sameGym(s, ex, undefined, it)).map(it => workSets(it.sets)).find(x => x.length)).filter(Boolean);
     const bestDay = days.reduce((b, d) => dayScore(ex, d) > (b ? dayScore(ex, b) : -1) ? d : b, null);
     return { id, ex, as, top, topR:Math.max(0, ...P.filter(q => q.w === top).map(q => q.r)), e1, day:bestDay ? dayLabel(ex, bestDay).replace("Best day: ", "") : "–" };
   }).filter(Boolean)).sort((a, b) => (b.e1 || 0) - (a.e1 || 0) || a.ex.n.localeCompare(b.ex.n));
@@ -3335,7 +3441,7 @@ function progressView(){
     <span class="hint">About every 2 weeks, the last set of one machine or cable isolation exercise goes to failure after you guess how many reps you had left. It's skipped on days the set before it already went to failure. Most people have more left than they think.</span>
     ${cl.length ? `<p class="hint">${cu >= 2 ? (cb >= 1 ? `On average you have about <b>${fmtSets(cb)} more reps</b> than you log. The app adds that when it sets weights.` : cb <= -1 ? `On average you have about ${fmtSets(-cb)} fewer reps than you log. The app takes that into account.` : "Your guesses are on the money.") : `${cu ? "One check counts" : "No checks count"} so far. The app starts adjusting after two.`}</p>
       <p class="hint" style="font-size:0.735rem">${cl.slice(-5).reverse().map(c => `${esc(exById(c.ex).n)}: guessed ${c.guess}, ${c.actual < 0 ? "too tired to count" : `had ${c.actual}`}`).join(" · ")}</p>` : `<p class="hint">No checks yet. The first one comes up in a workout soon.</p>`}</div>`;
-  const prTable = calCard + `<div class="panel"><h3>Personal records</h3>${recs.length?`<div class="tablewrap"><table class="st"><thead><tr><th>Exercise</th><th>Heaviest</th><th>Est. 1RM</th><th>Best day</th></tr></thead><tbody>${recs.map(r=>`<tr><td>${esc(r.ex.n)}</td>${r.ex.t==="time"?`<td>${fmtTime(r.hold)} hold</td><td>–</td><td>–</td>`:`<td>${r.as?(r.top?`${+r.top.toFixed(1)} assist`:"no assist"):r.top?`${loaded(r.ex)?"":"+"}${+r.top.toFixed(1)}`:"BW"}×${r.topR}</td><td>${r.e1?Math.round(r.e1):"–"}</td><td>${r.day}</td>`}</tr>`).join("")}</tbody></table></div><p class="hint">Est. 1RM is your estimated one-rep max from the Epley formula, using sets of 15 reps or fewer. Best day is the most weight you've moved on that exercise in one workout (total reps for bodyweight and assisted moves). Warm-ups never count. Pick an exercise below to see its rep records.</p>`:`<p class="hint">Log some sets to start tracking records.</p>`}</div>`;
+  const prTable = calCard + `<div class="panel"><h3>Personal records</h3>${recs.length?`<div class="tablewrap"><table class="st"><thead><tr><th>Exercise</th><th>Heaviest</th><th>Est. 1RM</th><th>Best day</th></tr></thead><tbody>${recs.map(r=>`<tr><td>${esc(r.ex.n)}${(m => m ? `<br><span class="hint" style="font-size:0.706rem">${esc(m)}</span>` : "")(machName(ctxMach(r.ex, null)))}</td>${r.ex.t==="time"?`<td>${fmtTime(r.hold)} hold</td><td>–</td><td>–</td>`:`<td>${r.as?(r.top?`${+r.top.toFixed(1)} assist`:"no assist"):r.top?`${loaded(r.ex)?"":"+"}${+r.top.toFixed(1)}`:"BW"}×${r.topR}</td><td>${r.e1?Math.round(r.e1):"–"}</td><td>${r.day}</td>`}</tr>`).join("")}</tbody></table></div><p class="hint">Est. 1RM is your estimated one-rep max from the Epley formula, using sets of 15 reps or fewer. Best day is the most weight you've moved on that exercise in one workout (total reps for bodyweight and assisted moves). Warm-ups never count. Pick an exercise below to see its rep records.</p>`:`<p class="hint">Log some sets to start tracking records.</p>`}</div>`;
   // exercise detail
   const done = [...new Set(S.flatMap(s => s.items.filter(it=>it.sets.some(x=>x.done)).map(it=>it.ex)))].sort((a,b)=>exById(a).n.localeCompare(exById(b).n));
   if (!progressEx || !done.includes(progressEx)) progressEx = prList.length ? prList[0][0] : done[0];
@@ -4074,7 +4180,7 @@ function programText(){
 const gymText = s => gymOf(s) ? ` · at another gym (${(gymById(gymOf(s)) || {}).name || "Other gym"}; its machine, cable and Smith weights don't compare with their home gym's)` : "";
 function sessText(s){
   return `${enDate(s.end)} · ${s.dayName}${gymText(s)} · ${Math.round((s.end - s.start) / 60000)} min${s.ready && s.ready.level !== "normal" ? ` · felt ${READY_WORD[s.ready.level] || s.ready.level}` : ""}${s.ready && own(FED_WORD, s.ready.fed) ? ` · ${FED_WORD[s.ready.fed]}` : ""}${own(GAS_WORD, s.gas) ? ` · ${GAS_WORD[s.gas]}` : ""}\n`
-    + s.items.filter(it => it.sets.some(x => x.done)).map(it => { const ex = exById(it.ex); return `  ${ex.n}: ${it.sets.filter(x => x.done).map(x => fmtSet(x, ex.t)).join(", ")}${it.first ? ` (started ${SIDE[it.first].toLowerCase()} side)` : ""}`; }).join("\n");
+    + s.items.filter(it => it.sets.some(x => x.done)).map(it => { const ex = exById(it.ex); return `  ${ex.n}${machOf(s, it) ? ` (on the ${machName(it.mach)} cable machine)` : ""}: ${it.sets.filter(x => x.done).map(x => fmtSet(x, ex.t)).join(", ")}${it.first ? ` (started ${SIDE[it.first].toLowerCase()} side)` : ""}`; }).join("\n");
 }
 function historyText(n){
   const S = state.sessions.slice(-n).reverse();
@@ -4091,7 +4197,7 @@ function activeText(){
   const a = state.active;
   return `They're ${Math.round((Date.now() - a.start) / 60000)} minutes into ${a.dayName}${gymText(a)}${a.ready ? ` (felt ${READY_WORD[a.ready.level] || a.ready.level} before starting${own(FED_WORD, a.ready.fed) ? `; ${FED_WORD[a.ready.fed]}` : ""})` : ""}. Where they are:\n` + (a.items.map(it => {
     const ex = exById(it.ex), done = it.sets.filter(s => s.done), left = it.sets.length - done.length, t = it.target;
-    return `- ${ex.n} (${ex.m}): ${done.length ? `done ${done.map(s => fmtSet(s, ex.t)).join(", ")}` : "not started"}${left ? `; ${plural(left, "set")} left${t && t.kind !== "new" ? ` (target ${t.w !== "" && t.w != null ? `${t.w} × ` : ""}${t.reps.join(", ")})` : ""}` : "; finished"}`;
+    return `- ${ex.n} (${ex.m}${machOf(a, it) ? `, on the ${machName(it.mach)} cable machine; its weights don't compare with the other cable machines'` : ""}): ${done.length ? `done ${done.map(s => fmtSet(s, ex.t)).join(", ")}` : "not started"}${left ? `; ${plural(left, "set")} left${t && t.kind !== "new" ? ` (target ${t.w !== "" && t.w != null ? `${t.w} × ` : ""}${t.reps.join(", ")})` : ""}` : "; finished"}`;
   }).join("\n") || "No exercises yet.");
 }
 
@@ -4292,10 +4398,10 @@ function liftsText(A){ return atGym(null, () => liftsTextHome(A)); }   // like a
 function liftsTextHome(A){
   const S = A.S;
   return A.ex.filter(r => LIFT_MUSCLES.includes(r.m)).map(r => {
-    const H = exposures(r.id).filter(h => S.some(x => x.end === h.at)), Sh = S.filter(x => sameGym(x, exById(r.id), null)), prs = Sh.filter(x => (prsOf(x).prk || {})[r.id]).length, fl = {};
+    const H = atMach(r.mach, () => exposures(r.id)).filter(h => S.some(x => x.end === h.at)), Sh = atMach(r.mach, () => S.filter(x => sameGym(x, exById(r.id), null, x.items.find(it => it.ex === r.id)))), prs = Sh.filter(x => (prsOf(x).prk || {})[r.id]).length, fl = {};
     Sh.forEach(x => x.items.forEach(it => { if (it.ex === r.id && it.target && it.target.flag) fl[it.target.flag] = 1; }));
     const rirs = H.map(h => h.rir).filter(v => v != null), pre = H.filter(h => h.pre && h.pre.ov >= .5), bad = H.filter(h => h.bad).length;
-    return `- ${exById(r.id).n} (${r.m}): ${plural(r.n, "session")}, best set ${r.from} → ${r.to}${r.ch != null ? ` (${pct(r.ch)})` : ""}, ${TREND[r.trend].toLowerCase()}${r.stuck ? ", no progress of any kind in its last 3 sessions" : ""}${prs ? `, ${plural(prs, "workout")} with a PR` : ""}${rirs.length ? `, ${avg(rirs).toFixed(1)} reps in reserve on average` : ""}${pre.length ? `, came second in an overlapping superset ${plural(pre.length, "time")} (after ${exById(pre[0].pre.ex).n})` : ""}${bad ? `, ${bad} of its sessions on days that don't count toward a stall (rough, light, away, pain or ran out of gas)` : ""}${Object.keys(fl).length ? `. The app's stall check said it ${Object.keys(fl).map(k => FLAG_WORD[k]).join("; ")}` : ""}.`;
+    return `- ${exById(r.id).n} (${r.m}${r.mach ? `, on the ${machName(r.mach)} cable machine` : ""}): ${plural(r.n, "session")}, best set ${r.from} → ${r.to}${r.ch != null ? ` (${pct(r.ch)})` : ""}, ${TREND[r.trend].toLowerCase()}${r.stuck ? ", no progress of any kind in its last 3 sessions" : ""}${prs ? `, ${plural(prs, "workout")} with a PR` : ""}${rirs.length ? `, ${avg(rirs).toFixed(1)} reps in reserve on average` : ""}${pre.length ? `, came second in an overlapping superset ${plural(pre.length, "time")} (after ${exById(pre[0].pre.ex).n})` : ""}${bad ? `, ${bad} of its sessions on days that don't count toward a stall (rough, light, away, pain or ran out of gas)` : ""}${Object.keys(fl).length ? `. The app's stall check said it ${Object.keys(fl).map(k => FLAG_WORD[k]).join("; ")}` : ""}.`;
   }).join("\n") || "Not enough sessions to compare yet.";
 }
 function pastBlocksText(){
@@ -4869,10 +4975,88 @@ function newItem(exId){ const ex = exById(exId); return { ex:exId, ...DEFAULTS[k
 // A workout item with today's target filled in. In a learning week each exercise gets one set fewer.
 function buildSessionItem(tpl, ctx, exactSets){
   ctx = ctx || sessionCtx(state.active ? state.active.dayId : null);
-  const ex = exById(tpl.ex), n = (ctx.intro || ctx.lighter || ctx.easy) && !exactSets && (tpl.sets || 3) > 2 ? (tpl.sets || 3) - 1 : (tpl.sets || 3);
+  const ex = exById(tpl.ex), mach = ctx.away ? null : ctxMach(ex), n = (ctx.intro || ctx.lighter || ctx.easy) && !exactSets && (tpl.sets || 3) > 2 ? (tpl.sets || 3) - 1 : (tpl.sets || 3);
   const t = targetFor({ ...tpl, sets:n }, ctx), last = lastPerf(tpl.ex), lw = last && last.work.length ? String(last.work[0].w || "") : "";
   const sets = Array.from({length:n}, (_,k) => ({ w: t.ws ? String(t.ws[k] != null ? t.ws[k] : t.ws[t.ws.length - 1]) : t.w !== "" ? String(t.w) : (t.kind === "new" ? "" : lw), r: t.reps[k] !== "" && t.reps[k] != null ? String(t.reps[k]) : "", done:false }));
-  return { ex:tpl.ex, sets, targetSets:n, lo:tpl.lo, hi:tpl.hi, rest:tpl.rest || restFor(ex), ss:!!tpl.ss, target:{ w:t.w, ...(t.ws ? { ws:t.ws } : {}), reps:t.reps, kind:t.kind, why:t.why, ...(t.flag ? { flag:t.flag } : {}), ...(t.from != null ? { from:t.from, fromReps:t.fromReps } : {}) } };
+  return { ex:tpl.ex, ...(mach ? { mach } : {}), sets, targetSets:n, lo:tpl.lo, hi:tpl.hi, rest:tpl.rest || restFor(ex), ss:!!tpl.ss, target:{ w:t.w, ...(t.ws ? { ws:t.ws } : {}), reps:t.reps, kind:t.kind, why:t.why, ...(t.flag ? { flag:t.flag } : {}), ...(t.from != null ? { from:t.from, fromReps:t.fromReps } : {}) } };
+}
+// ---------- Which cable machine ----------
+// today's rules for the workout in progress, as they were when it started
+function activeCtx(){
+  const a = state.active, ctx = sessionCtx(a.dayId), w = a.wk || {};
+  if (w.week){ ctx.week = w.week; ctx.weeks = w.weeks; ctx.intro = !!w.intro; } ctx.easy = !!a.easy;
+  if (a.ready) applyReady(ctx, a.ready.level); if (fasted(a.ready)) ctx.fasted = true; if (a.light) ctx.light = ctx.lighter = true;
+  if (Array.isArray(w.rir)) ctx.rir = w.rir; return ctx;
+}
+const itemTpl = it => ({ ex:it.ex, sets:it.targetSets || Math.max(1, it.sets.filter(q => q.tag !== "W").length), lo:it.lo, hi:it.hi, rest:it.rest, ss:it.ss });
+// the target again after the machine (or its history) changed: sets still to do get the new weight and reps, finished ones stay
+function retarget(it){
+  if (!it.target || it.sets.every(q => q.done)) return;
+  const f = buildSessionItem(itemTpl(it), activeCtx(), true), r = f.target.reps, n = r.length;
+  if (it.extra && n > 1 && r[n-2] !== "" && r[n-2] != null){ const was = r.join(", "); r[n-1] = Math.max(it.lo || 8, (num(r[n-2]) || 0) - 1); f.sets[n-1].r = String(r[n-1]); if (f.target.why) f.target.why = f.target.why.split(was).join(r.join(", ")); }   // the build week's extra set, as when it was added
+  if (JSON.stringify(f.target) === JSON.stringify(it.target)) return;
+  it.target = f.target;
+  if (it.wu && it.sets.some(q => q.tag === "W" && !q.done)){ it.sets = it.sets.filter(q => q.tag !== "W" || q.done); if (!it.sets.some(q => q.tag === "W")) delete it.wu; }   // warm-ups were for the old weight
+  it.sets.filter(q => q.tag !== "W").forEach((q, k) => { if (q.done) return; const n = f.sets[Math.min(k, f.sets.length - 1)]; q.w = n.w; q.r = n.r; delete q.rl; delete q.rr; });
+  // no guessing game on a machine you're still finding a weight on
+  if (it.cal && f.target.kind === "new" && !it.sets.some(q => q.calRes)){ it.sets.forEach(q => { if (q.ct){ if (q.tag === "F") delete q.tag; delete q.ct; } delete q.guess; delete q.guessAt; }); delete it.cal; }
+  calSync(it);
+}
+function setMachNow(it, id){
+  if (!machById(id) || it.mach === id) return;
+  it.mach = id; expoCache.key = ""; retarget(it);
+  const ex = exById(it.ex); it.sets.forEach(s => { if (!s.done || s.tag === "W") return; const h = prHistory(it.ex); s.pr = (h.n && !s.tp ? setPR(ex, s, h.sets.concat(workSets(it.sets.filter(q => q !== s && !q.tp && (q.ts || 0) < (s.ts || 0))))) : null) || false; });
+}
+// what you'd lift on each machine today: its own target, or "~" and a guess the first time
+function machWeight(it, id){ const t = atMach(id, () => targetFor(itemTpl(it), activeCtx())); return t.w > 0 ? `${t.kind === "new" ? "~" : ""}${+(+t.w).toFixed(1)}` : ""; }
+const untagged = exId => state.sessions.filter(s => !s.away && !gymOf(s) && s.items.some(it => (!exId || it.ex === exId) && cableEx(exById(it.ex)) && !it.machQ && !machOf(s, it) && workSets(it.sets).length)).length;
+function machRow(it, ex, xi){
+  const a = state.active; if (!cableEx(ex) || !a || a.away || gymOf(a)) return "";
+  if (!machList().length) return state.machOff || !doneBefore(ex.id) ? "" : `<div class="machrow"><span class="hint" style="font-size:0.765rem">More than one cable machine at your gym? The app can keep their weights apart.</span><div class="btnrow"><button class="small" data-act="machOpen" id="mach-set-${xi}">Set up</button><button class="small ghost" data-act="machOff" id="mach-off-${xi}" aria-label="Only one cable machine: don't ask again">Just one</button></div></div>`;
+  const cur = machOf(a, it), n = untagged(ex.id);
+  return `<div class="machrow" role="group" aria-label="Cable machine"><div class="chips">${machList().map(m => { const w = machWeight(it, m.id); return `<button class="chip" data-act="machPick" data-x="${xi}" data-v="${esc(m.id)}" id="mp-${xi}-${esc(m.id)}" aria-pressed="${cur === m.id}">${esc(m.name)}${w ? ` <span class="num" style="opacity:.7">${w}</span>` : ""}</button>`; }).join("")}</div>
+    ${n ? `<button class="small ghost" data-act="machOpen" id="mach-sort-${xi}" style="align-self:flex-start">🗂 Sort ${plural(n, "earlier workout")} by machine</button>` : cur ? "" : `<span class="hint" style="font-size:0.735rem">Which cable machine are you on?</span>`}</div>`;
+}
+// ---- the Cable machines page: the machines, and which one earlier workouts were on ----
+let machUI = null;   // { pick:{group: machine or ""}, split:{group:true}, all:show sorted ones too }
+function machGroups(){
+  const G = {}; state.sessions.forEach(s => { if (s.away || gymOf(s)) return; s.items.forEach(it => { const ex = exById(it.ex); if (!cableEx(ex)) return; const W = workSets(it.sets); if (!W.length) return;
+    const cur = machOf(s, it) || ""; if (cur && !machUI.all) return;
+    const ws = [...new Set(W.map(q => num(q.w) || 0))].sort((a, b) => b - a), k0 = `${it.ex}|${ws.join("/")}|${cur}`, k = machUI.split[k0] ? `${k0}|${s.id}` : k0;
+    const g = G[k] || (G[k] = { k, k0, ex, ws, cur, list:[], at:0 }); g.list.push(it); g.at = Math.max(g.at, s.end); }); });
+  return Object.values(G).sort((a, b) => a.ex.n.localeCompare(b.ex.n) || b.at - a.at);
+}
+const machSel = g => own(machUI.pick, g.k) ? machUI.pick[g.k] : g.cur || machGuess(g.ws) || "";
+function machView(){
+  const L = machList(), add = MACH_PRE.filter(q => !L.some(m => m.name.toLowerCase() === q.name.toLowerCase())), G = L.length ? machGroups() : [], todo = G.filter(g => machSel(g) !== g.cur).reduce((n, g) => n + g.list.length, 0);
+  const tagged = L.length && state.sessions.some(s => s.items.some(it => machOf(s, it)));
+  const card = m => { const lb = machPlates(m) ? labelsOf(m).map(q => q[0]) : null, pre = lb && (m.plates || m.top);
+    return `<div class="panel" style="gap:8px"><div class="row"><b class="grow">${esc(m.name)}</b><button class="small ghost" data-act="machName" data-v="${esc(m.id)}" id="mn-${esc(m.id)}" aria-label="Rename ${esc(m.name)}">✏️</button>${machUsed(m.id) ? "" : `<button class="small ghost" data-act="machDel" data-v="${esc(m.id)}" id="md-${esc(m.id)}" aria-label="Remove ${esc(m.name)}">✕</button>`}</div>
+      ${pre ? `<span class="hint" style="font-size:0.765rem">Labels: ${lb.slice(0, 5).join(", ")} … ${lb[lb.length - 1]} ${U()}. ${m.k < 1 ? `You feel about ${m.k === .5 ? "half" : `${Math.round(m.k * 100)}%`} of the label at the handle${m.st ? ", except on its pulldown and row stations" : ""}.` : "The label is about what you feel at the handle."}</span>`
+      : `<div class="row" style="gap:8px"><label class="grow hint">Lightest label (${U()})<input type="text" inputmode="decimal" id="ms-${esc(m.id)}" data-machf="start" data-m="${esc(m.id)}" value="${m.start && machPlates(m) ? +m.start.toFixed(2) : ""}" placeholder="e.g. 10" autocomplete="off"></label><label class="grow hint">Next one up adds<input type="text" inputmode="decimal" id="mj-${esc(m.id)}" data-machf="step" data-m="${esc(m.id)}" value="${m.step && machPlates(m) ? +m.step.toFixed(2) : ""}" placeholder="e.g. 10" autocomplete="off"></label></div>
+      <span class="hint">Pulleys, for guessing a start from your other machines:</span><div class="chips">${[["", "Not sure"], ["1", "1:1, or label = handle"], ["0.5", "2:1"]].map(([v, l]) => `<button class="chip" data-act="machK" data-m="${esc(m.id)}" data-v="${v}" id="mk-${esc(m.id)}-${v || "x"}" aria-pressed="${String(m.k || "") === v}">${l}</button>`).join("")}</div>`}</div>`; };
+  let last = null;
+  const row = (g, i) => { const sel = machSel(g), guess = !own(machUI.pick, g.k) && !g.cur && sel, head = g.ex.id !== last ? `<b style="margin-top:6px">${esc(g.ex.n)}</b>` : ""; last = g.ex.id;
+    return `${head}<div style="display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div class="row"><span class="grow num">${g.ws.map(w => w || "BW").join(" / ")} ${U()} <span class="hint">· ${g.list.length > 1 ? `${plural(g.list.length, "workout")}, last ` : ""}${fmtDate(g.at)}${guess ? " · suggested" : ""}</span></span>${g.list.length > 1 ? `<button class="small ghost" data-act="machSplit" data-i="${i}" id="mx-${i}">Split</button>` : ""}</div>
+      <div class="chips">${[...L.map(m => [m.id, m.name]), ["", "Not sure"]].map(([v, l]) => `<button class="chip" data-act="machSel" data-i="${i}" data-v="${esc(v)}" id="mg-${i}-${esc(v) || "x"}" aria-pressed="${sel === v}">${esc(l)}</button>`).join("")}</div></div>`; };
+  return `<div class="modal keep" role="dialog" aria-modal="true" aria-label="Cable machines"><div class="mb" style="padding-top:calc(16px + env(safe-area-inset-top,0px))"><div class="inner" style="display:flex;flex-direction:column;gap:12px;padding-bottom:24px">
+    <div><h2>Cable machines</h2><p class="hint">The same number feels different from one cable machine to the next. Each one gets its own targets, last time and records. Your sets still count together.</p></div>
+    ${L.map(card).join("")}
+    <div><span style="font-weight:600">${L.length ? "Add another" : "Which ones does your gym have?"}</span><div class="chips" style="margin-top:8px">${add.map(q => `<button class="chip" data-act="machAdd" data-v="${esc(q.name)}" id="ma-${q.name.replace(/\W/g, "")}">+ ${esc(q.name)}</button>`).join("")}<button class="chip" data-act="machAdd" data-v="" id="ma-other">+ Other</button></div></div>
+    ${L.length && (G.length || tagged) ? `<div class="eyebrow">Earlier workouts</div>
+      <p class="hint">${G.length ? "Which machine was each of these on? Suggestions come from the weight. “Not sure” keeps them out of every machine's numbers." : "Every cable workout has a machine."}</p>
+      ${tagged ? `<button class="chip" data-act="machAll" id="machAll" aria-pressed="${!!machUI.all}" style="align-self:flex-start">Show the ones already set</button>` : ""}
+      ${G.map(row).join("")}` : ""}
+  </div></div><div class="mf">${todo ? `<button class="primary" data-act="machSave" id="machSave" style="width:100%">Save ${plural(todo, "workout")}</button><button class="ghost small" data-act="machClose" id="machClose" style="width:100%">Close without saving these</button>` : `<button class="primary" data-act="machClose" id="machClose" style="width:100%">Done</button>`}</div></div>`;
+}
+// after machines or history change: the workout in progress picks up its machines and targets
+function machRefresh(){
+  expoCache.key = ""; const a = state.active; if (!a || a.away || gymOf(a)) return;
+  a.items.forEach(it => { if (!cableEx(exById(it.ex))) return; if (!machOf(a, it) && !it.sets.some(q => q.done)){ const m = lastMach(it.ex); if (m) it.mach = m; } if (machOf(a, it)) retarget(it); });
+}
+function machSave(){
+  let n = 0; machGroups().forEach(g => { const to = machSel(g); if (!to) g.list.forEach(it => { if (!it.mach) it.machQ = true; }); if (to !== g.cur) g.list.forEach(it => { if (setPastMach(it, to)) n++; if (!to) it.machQ = true; }); });   // machQ: you said "not sure", so the workout screen stops asking
+  machUI.pick = {}; machUI.split = {}; machRefresh(); save(); showToast(`${plural(n, "workout")} sorted.`); render();
 }
 // ---------- Build weeks ----------
 // Planned volume: from week 3 of a block (4+ weeks long), one exercise a day gets a 4th set; from week 4, two.
@@ -5006,7 +5190,7 @@ function overreach(a){
   const out = [];
   a.items.forEach((it, xi) => {
     const ex = exById(it.ex), tw = it.target && num(it.target.w), lo = it.lo || 8, hi = it.hi || 12;
-    if (!tw || ex.t === "time" || isAssisted(ex)) return;
+    if (!tw || it.target.kind === "new" || ex.t === "time" || isAssisted(ex)) return;   // a first guess on a new cable machine isn't a target you overshot
     // the app moved you up (a jump or a flat-reps test) and reps fell under the range at that weight
     if (it.target.kind === "up"){
       const atT0 = it.sets.filter(q => q.done && q.tag !== "W" && q.tag !== "D" && (num(q.w) || 0) >= tw), atT = it.extra && atT0.length > 3 ? atT0.slice(0, -1) : atT0, low = atT.filter(q => (num(q.r) || 0) < lo);
@@ -5027,7 +5211,7 @@ function overreach(a){
 }
 // halfway between where you were and where you went, with reps estimated from your heavy sets
 function midOption(o, it){
-  const ex = exById(it.ex), gr = granFor(ex), bs = baseOf(ex), mid = roundTo((o.back + o.top) / 2, gr);
+  const ex = exById(it.ex), gr = granFor(ex), bs = baseOf(ex), mid = snapTo(ex, (o.back + o.top) / 2, gr);
   if (!(mid > o.back && mid < o.top)) return null;
   const heavy = it.sets.filter(q => q.done && q.tag !== "W" && q.tag !== "D" && (num(q.w) || 0) >= o.top), r0 = Math.max(...heavy.map(q => num(q.r) || 0), 1);
   const e1 = e1From(o.top + bs, r0), first = Math.max(o.lo, Math.min(o.hi, rtfAt(e1, mid + bs) - 1));
@@ -5236,7 +5420,22 @@ document.addEventListener("click", e => {
       if (s.tag !== "W" && ex.t !== "time" && s.rir == null) keepRowVisible(b.id); else showNextSet(x);
       break;
     }
-    case "exPage": exPage = b.dataset.id; render(); break;
+    case "exPage": exPage = b.dataset.id; xpMach = undefined; render(); break;
+    case "xpMach": xpMach = b.dataset.v; render(); break;
+    case "machPick": { const it = state.active.items[x], n = it.sets.filter(q => q.done).length; if (it.mach === b.dataset.v) break; setMachNow(it, b.dataset.v); save(); render();
+      showToast(`${machName(it.mach)}: ${n ? `the ${plural(n, "set")} you've done count there too` : "today's target is for this machine"}.`); break; }
+    case "machOpen": machUI = { pick:{}, split:{}, all:false }; render(); break;
+    case "machClose": if (machList().length) machGroups().forEach(g => { if (!g.cur && own(machUI.pick, g.k) && !machUI.pick[g.k]) g.list.forEach(it => { it.machQ = true; }); else if (!g.cur && !machSel(g)) g.list.forEach(it => { it.machQ = true; }); }); machUI = null; machRefresh(); save(); render(); break;
+    case "machOff": state.machOff = true; save(); render(); showToast("OK. You can add cable machines in Program → Settings."); break;
+    case "machAdd": { const v = b.dataset.v || window.prompt("What do you call this cable machine?", ""); if (v && addMach(v)){ machRefresh(); render(); } break; }
+    case "machName": { const m = machById(b.dataset.v), v = m && window.prompt("Rename this machine", m.name), n = v ? cleanName(v, 30) : ""; if (!n) break;
+      if (machList().some(q => q !== m && q.name.toLowerCase() === n.toLowerCase())) showToast("Another machine already has that name."); else { m.name = n; save(); render(); } break; }
+    case "machDel": if (!machUsed(b.dataset.v)){ state.machs = machList().filter(m => m.id !== b.dataset.v); save(); render(); } break;
+    case "machK": { const m = machById(b.dataset.m); if (!m) break; if (+b.dataset.v) m.k = +b.dataset.v; else delete m.k; save(); render(); break; }
+    case "machAll": machUI.all = !machUI.all; machUI.pick = {}; machUI.split = {}; render(); break;
+    case "machSel": { const g = machGroups()[+b.dataset.i]; if (g){ machUI.pick[g.k] = b.dataset.v; render(); } break; }
+    case "machSplit": { const g = machGroups()[+b.dataset.i]; if (g){ machUI.split[g.k0] = true; render(); } break; }
+    case "machSave": machSave(); break;
     case "exPageClose": exPage = null; render(); break;
     case "exOpen": { const it = state.active.items[x]; it.open = !it.open; save(); render(); break; }
     case "tag": { const st = state.active.items[x].sets[+b.dataset.s], order = ["", "W", "D", "F"]; st.tag = order[(order.indexOf(st.tag||"")+1) % 4] || undefined; if (!st.tag) delete st.tag; if (st.tag === "W") delete st.rir; save(); render(); break; }
@@ -5478,6 +5677,7 @@ document.addEventListener("input", e => {
   if (t.dataset.svf){ const sv = state.saved[+t.dataset.i], it = sv && sv.items[+t.dataset.j], v = parseInt(t.value, 10);
     if (it && v > 0){ const k = t.dataset.svf; it[k] = k === "sets" ? Math.min(8, v) : Math.min(50, v); save(); } }
   if (t.dataset.stepx){ const v = parseFloat(t.value.replace(",", ".")); (state.steps || (state.steps = {})); if (t.value.trim() === "" || !(v > 0)) delete state.steps[t.dataset.stepx]; else if (v <= 50) state.steps[t.dataset.stepx] = v; save(); }
+  if (t.dataset.machf){ const m = machById(t.dataset.m), f = t.dataset.machf; let v = parseFloat(t.value.replace(",", ".")); if (m){ if (!(v > 0 && v <= (f === "step" ? 50 : 200))) delete m[f]; else { if (Math.abs(v - 10/3) < .04) v = 10/3; if (m.u !== U()){ delete m.start; delete m.step; m.u = U(); } m[f] = v; } delete m.plates; delete m.top; save(); } }
   if (t.dataset.base){ const v = parseFloat(t.value.replace(",", ".")), g = t.dataset.gym || null; if (t.value.trim() === "") setBase(t.dataset.base, null, g); else if (!isNaN(v)) setBase(t.dataset.base, v, g); }
   if (t.dataset.gymname){ const at = whereOf(t.dataset.gymname); if (at) at.name = t.value; }
   if (t.dataset.rcw != null && oreach){ oreach[+t.dataset.rcw].cw = t.value; }
